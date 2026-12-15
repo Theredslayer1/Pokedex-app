@@ -18,13 +18,33 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Install system dependencies for Buildozer
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            git zip unzip openjdk-17-jdk autoconf libtool pkg-config \
+            git zip unzip autoconf libtool pkg-config \
             zlib1g-dev libncurses5-dev libncursesw5-dev \
-            cmake libffi-dev libssl-dev
+            cmake libffi-dev libssl-dev libstdc++6
+
+      - name: Install Buildozer and Cython
+        run: |
+          python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
+
+      - name: Pre-install Android SDK build-tools and platform
+        run: |
+          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
+          mkdir -p "$SDK_DIR/cmdline-tools"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+          unzip -q /tmp/cmdline-tools.zip -d "$SDK_DIR/cmdline-tools"
+          mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
       - name: Cache Buildozer and Android SDK/NDK
         uses: actions/cache@v4
@@ -32,15 +52,9 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-v4-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
-
-      - name: Install Buildozer and Cython
-        run: |
-          python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
+          key: buildozer-v5-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Build APK with Buildozer
-        env:
-          JAVA_HOME: /usr/lib/jvm/temurin-17-jdk-amd64
         run: buildozer android debug
 
       - name: Upload APK artifact
