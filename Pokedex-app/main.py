@@ -724,4 +724,4 @@ class DexApp(App):
 
 
 if __name__ == "__main__":
-    DexApp().run()l
+    DexApp().run()
