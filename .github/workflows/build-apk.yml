@@ -2,71 +2,43 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ main ]
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 jobs:
-  build:
+  build-android:
+    name: Build APK with Buildozer
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Install system dependencies for Buildozer
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            git zip unzip autoconf automake libtool libltdl-dev patch pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev python3-dev \
-            cmake libffi-dev libssl-dev libstdc++6 clang lld
-
-      - name: Install Buildozer and Cython
-        run: |
-          python -m pip install --upgrade pip wheel setuptools
-          python -m pip install cython==0.29.36 buildozer==1.5.0
-
-      - name: Cache Buildozer and Android SDK/NDK
+      - name: Cache Buildozer global directory
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.buildozer
-            .buildozer
-          key: buildozer-clean-v1-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          path: .buildozer_global
+          key: buildozer-global-${{ hashFiles('buildozer.spec') }}
 
-      - name: Prepare Android SDK and sdkmanager path
-        run: |
-          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$SDK_DIR/cmdline-tools"
-          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
-          unzip -q /tmp/cmdline-tools.zip -d "$SDK_DIR/cmdline-tools"
-          rm -rf "$SDK_DIR/cmdline-tools/latest"
-          mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
-          rm -rf "$SDK_DIR/tools"
-          mkdir -p "$SDK_DIR/tools"
-          ln -s "$SDK_DIR/cmdline-tools/latest/bin" "$SDK_DIR/tools/bin"
-          ln -s "$SDK_DIR/cmdline-tools/latest/lib" "$SDK_DIR/tools/lib"
-          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses
-          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
-
-      - name: Build APK with Buildozer
-        run: |
-          rm -rf .buildozer/android/platform/build-*
-          buildozer android debug
+      - name: Build with Buildozer
+        id: buildozer
+        uses: ArtemSBulgakov/buildozer-action@v1
+        with:
+          command: buildozer android debug
+          workdir: .
+          buildozer_version: stable
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pokedex-debug-apk
-          path: bin/*.apk
+          name: app-debug-apk
+          path: ${{ steps.buildozer.outputs.filename }}
+          retention-days: 14
