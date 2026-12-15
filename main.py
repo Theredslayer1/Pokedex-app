@@ -5,7 +5,6 @@ import threading
 import time
 
 import requests
-from gtts import gTTS
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -145,10 +144,15 @@ def speak(text):
         with _tts_lock:
             if gen_id != _speech_generation:
                 return
+            if platform == "android":
+                _android_native_speak(clean, gen_id)
+                return
+
             work_dir = get_work_dir()
             mp3_path = os.path.join(work_dir, f"voice_{gen_id}_{int(time.time() * 1000)}.mp3")
-            played = False
             try:
+                from gtts import gTTS
+
                 gTTS(text=clean, lang="en", tld="com").save(mp3_path)
                 if gen_id != _speech_generation:
                     return
@@ -165,18 +169,14 @@ def speak(text):
                             break
                         time.sleep(0.1)
                     pygame.mixer.music.unload()
-                    played = gen_id == _speech_generation
             except Exception as e:
                 print("[gTTS/Pygame]:", e)
-
-            if not played and gen_id == _speech_generation:
-                _android_native_speak(clean, gen_id)
-
-            try:
-                if os.path.exists(mp3_path):
-                    os.remove(mp3_path)
-            except OSError:
-                pass
+            finally:
+                try:
+                    if os.path.exists(mp3_path):
+                        os.remove(mp3_path)
+                except OSError:
+                    pass
 
     threading.Thread(target=run, daemon=True).start()
 
@@ -512,7 +512,10 @@ class DexUI(Panel):
 
         self.bind(size=self._apply_orientation_layout)
         Clock.schedule_once(lambda dt: self._apply_orientation_layout(), 0)
-        threading.Thread(target=self._init_index_and_greet, daemon=True).start()
+        Clock.schedule_once(
+            lambda dt: threading.Thread(target=self._init_index_and_greet, daemon=True).start(),
+            0.5,
+        )
 
     def _apply_orientation_layout(self, *args):
         is_landscape = self.width >= self.height
@@ -571,12 +574,16 @@ class DexUI(Panel):
             )
 
     def _init_index_and_greet(self):
-        load_full_species_index()
-        count = len(_species_index) if _species_index else _max_dex_id
-        self._set_info(
-            f"Ready. {count} Pokédex entries indexed.\nTap LIVE CAM or SNAP & SCAN to identify."
-        )
-        speak(self.speech)
+        try:
+            load_full_species_index()
+            count = len(_species_index) if _species_index else _max_dex_id
+            self._set_info(
+                f"Ready. {count} Pokédex entries indexed.\nTap LIVE CAM or SNAP & SCAN to identify."
+            )
+            speak(self.speech)
+        except Exception as e:
+            print("[Init]:", e)
+            self._set_info("Ready. Enter a Pokémon name or Dex #.")
 
     def _step(self, d):
         stop_speaking()
