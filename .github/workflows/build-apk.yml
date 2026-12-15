@@ -43,7 +43,7 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-fast-v2-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-apk-only-v1-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Prepare Android SDK and sdkmanager path
         run: |
