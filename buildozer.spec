@@ -2,6 +2,7 @@
 title = Pokédex
 package.name = pokedex
 package.domain = org.aineliwe.pokedex
+icon.filename = %(source.dir)s/pokedex.png
 source.dir = .
 source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg
 source.include_patterns = **/*.png,**/*.jpg,**/*.kv,**/*.atlas,**/*.json
