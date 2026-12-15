@@ -32,17 +32,18 @@ jobs:
             zlib1g-dev libncurses5-dev libncursesw5-dev \
             cmake libffi-dev libssl-dev libstdc++6
 
+      - name: Install Buildozer and Cython
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install cython==0.29.36 buildozer==1.5.0
+
       - name: Cache Buildozer and Android SDK/NDK
         uses: actions/cache@v4
         with:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-v6-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
-
-      - name: Install Buildozer and Cython
-        run: |
-          python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
+          key: buildozer-locked-v1-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Prepare Android SDK and sdkmanager path
         run: |
@@ -60,7 +61,9 @@ jobs:
           yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
 
       - name: Build APK with Buildozer
-        run: buildozer android debug
+        run: |
+          rm -rf .buildozer/android/platform/build-*
+          buildozer android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
