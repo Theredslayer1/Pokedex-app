@@ -23,7 +23,7 @@ try:
 except ImportError:
     local_secrets = None
 
-DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6KIigPtPgCGIj3Tf86ngMqOBZMuIW6ePFWBYbz6oorZ3w"
+DEFAULT_GEMINI_API_KEY = "REPLACE_WITH_YOUR_AIza_KEY"
 
 
 def get_gemini_api_key():
@@ -34,7 +34,8 @@ def get_gemini_api_key():
         secret_key = str(getattr(local_secrets, "GEMINI_API_KEY", "") or "").strip()
         if secret_key:
             return secret_key
-    return DEFAULT_GEMINI_API_KEY.strip()
+    key = DEFAULT_GEMINI_API_KEY.strip()
+    return "" if key == "REPLACE_WITH_YOUR_AIza_KEY" else key
 
 
 def get_work_dir():
@@ -68,6 +69,7 @@ _tts_lock = threading.Lock()
 _speech_generation = 0
 _mixer_ready = False
 _android_tts = None
+_android_tts_ready = False
 _species_index = {}
 _max_dex_id = 1025
 
@@ -106,22 +108,52 @@ def stop_speaking():
             print("[Stop AndroidTTS]:", e)
 
 
-def _android_native_speak(text, gen_id):
-    global _android_tts
-    if platform != "android" or gen_id != _speech_generation:
-        return False
+def _init_android_tts_main_thread(*args):
+    global _android_tts, _android_tts_ready
+    if platform != "android":
+        return
     try:
         from jnius import autoclass
 
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        Locale = autoclass("java.util.Locale")
         AndroidTTS = autoclass("android.speech.tts.TextToSpeech")
         if _android_tts is None:
             _android_tts = AndroidTTS(PythonActivity.mActivity, None)
+        _android_tts_ready = True
+    except Exception as e:
+        print("[Init AndroidTTS]:", e)
+
+
+def _android_native_speak(text, gen_id):
+    global _android_tts
+    if platform != "android" or gen_id != _speech_generation:
+        return False
+
+    if _android_tts is None:
+        Clock.schedule_once(_init_android_tts_main_thread, 0)
+        for _ in range(15):
+            if _android_tts is not None or gen_id != _speech_generation:
+                break
+            time.sleep(0.05)
+
+    if _android_tts is None or gen_id != _speech_generation:
+        return False
+
+    try:
+        from jnius import autoclass
+
+        Locale = autoclass("java.util.Locale")
+        AndroidTTS = autoclass("android.speech.tts.TextToSpeech")
+        try:
             _android_tts.setLanguage(Locale.US)
+        except Exception:
+            pass
         if gen_id != _speech_generation:
             return False
-        _android_tts.speak(text, AndroidTTS.QUEUE_FLUSH, None, f"dex_{gen_id}")
+        try:
+            _android_tts.speak(text, AndroidTTS.QUEUE_FLUSH, None, None)
+        except TypeError:
+            _android_tts.speak(text, AndroidTTS.QUEUE_FLUSH, None)
         return True
     except Exception as e:
         print("[AndroidTTS]:", e)
@@ -512,6 +544,7 @@ class DexUI(Panel):
 
         self.bind(size=self._apply_orientation_layout)
         Clock.schedule_once(lambda dt: self._apply_orientation_layout(), 0)
+        Clock.schedule_once(_init_android_tts_main_thread, 0.2)
         Clock.schedule_once(
             lambda dt: threading.Thread(target=self._init_index_and_greet, daemon=True).start(),
             0.5,
@@ -527,15 +560,13 @@ class DexUI(Panel):
         if is_landscape:
             self.body.orientation = "horizontal"
             self.left_pane.size_hint = (0.48, 1.0)
-            self.bezel.size_hint = (1.0, None)
-            self.bezel.height = max(110, self.height * 0.42)
+            self.bezel.size_hint = (1.0, 1.0)
             self.scr.size_hint = (0.52, 1.0)
         else:
             self.body.orientation = "vertical"
-            self.left_pane.size_hint = (1.0, 0.48)
-            self.bezel.size_hint = (1.0, None)
-            self.bezel.height = max(105, self.height * 0.24)
-            self.scr.size_hint = (1.0, 0.52)
+            self.left_pane.size_hint = (1.0, 0.54)
+            self.bezel.size_hint = (1.0, 1.0)
+            self.scr.size_hint = (1.0, 0.46)
 
     def stop_viewfinder(self):
         if self.live_cam is not None:
@@ -600,7 +631,7 @@ class DexUI(Panel):
 
     def _set_sprite(self, url):
         if not url:
-            Clock.schedule_once(lambda dt: setattr(self.sprite, "texture", None), 0)
+          Clock.schedule_once(lambda dt: setattr(self.sprite, "texture", None), 0)
             return
 
         def run():
@@ -659,7 +690,7 @@ class DexUI(Panel):
         stop_speaking()
         api_key = get_gemini_api_key()
         if not api_key:
-            self._set_info("Set GEMINI_API_KEY in your environment or secrets.py to scan.")
+            self._set_info("Set a valid Gemini AIza... API key in DEFAULT_GEMINI_API_KEY or secrets.py.")
             self.speech = "Camera scanner offline. API key missing."
             speak(self.speech)
             return
