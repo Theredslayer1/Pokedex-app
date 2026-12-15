@@ -14,3 +14,4 @@ requirements = python3,kivy,requests,gtts,pyjnius
 orientation = portrait,landscape
 fullscreen = 0
 android.permissions = INTERNET,CAMERA,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE
+log_level = 2
