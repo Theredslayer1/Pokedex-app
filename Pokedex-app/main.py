@@ -19,10 +19,39 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 from kivy.utils import platform
 
-GEMINI_API_KEY = "AQ.Ab8RN6KHcp8AR09tHovZWsPZDbNPi36qpjgQFV1hsljycfOTcg"
-WORK_DIR = "/data/user/0/ru.iiec.pydroid3/files/_dex_scan"
-os.makedirs(WORK_DIR, exist_ok=True)
-CAPTURE_PATH = os.path.join(WORK_DIR, "camera_scan.jpg")
+try:
+    import secrets as local_secrets
+except ImportError:
+    local_secrets = None
+
+DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6KIigPtPgCGIj3Tf86ngMqOBZMuIW6ePFWBYbz6oorZ3w"
+
+
+def get_gemini_api_key():
+    env_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    if local_secrets is not None:
+        secret_key = str(getattr(local_secrets, "GEMINI_API_KEY", "") or "").strip()
+        if secret_key:
+            return secret_key
+    return DEFAULT_GEMINI_API_KEY.strip()
+
+
+def get_work_dir():
+    app = App.get_running_app()
+    if app is not None and getattr(app, "user_data_dir", None):
+        base_dir = app.user_data_dir
+    else:
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+    work_dir = os.path.join(base_dir, "_dex_scan")
+    os.makedirs(work_dir, exist_ok=True)
+    return work_dir
+
+
+def get_capture_path():
+    return os.path.join(get_work_dir(), "camera_scan.jpg")
+
 
 GEN_RANGES = {
     "gen1": (0, 151),
@@ -116,7 +145,8 @@ def speak(text):
         with _tts_lock:
             if gen_id != _speech_generation:
                 return
-            mp3_path = os.path.join(WORK_DIR, f"voice_{gen_id}_{int(time.time() * 1000)}.mp3")
+            work_dir = get_work_dir()
+            mp3_path = os.path.join(work_dir, f"voice_{gen_id}_{int(time.time() * 1000)}.mp3")
             played = False
             try:
                 gTTS(text=clean, lang="en", tld="com").save(mp3_path)
@@ -151,7 +181,7 @@ def speak(text):
     threading.Thread(target=run, daemon=True).start()
 
 
-def launch_external_camera():
+def launch_external_camera(capture_path):
     if platform != "android":
         return False
     try:
@@ -162,12 +192,12 @@ def launch_external_camera():
         File = autoclass("java.io.File")
         Uri = autoclass("android.net.Uri")
 
-        if os.path.exists(CAPTURE_PATH):
-            os.remove(CAPTURE_PATH)
+        if os.path.exists(capture_path):
+            os.remove(capture_path)
 
         intent = Intent("android.media.action.IMAGE_CAPTURE")
         try:
-            intent.putExtra("output", Uri.fromFile(File(CAPTURE_PATH)))
+            intent.putExtra("output", Uri.fromFile(File(capture_path)))
         except Exception:
             pass
 
@@ -250,6 +280,26 @@ def detect_image_ext(raw_bytes, url):
     if lower_url.endswith(".jpg") or lower_url.endswith(".jpeg"):
         return "jpg"
     return "png"
+
+
+def detect_mime_type(path):
+    try:
+        with open(path, "rb") as f:
+            header = f.read(12)
+        if header.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if header.startswith(b"\xff\xd8\xff"):
+            return "image/jpeg"
+        if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
+            return "image/webp"
+    except OSError:
+        pass
+    lower_path = path.lower()
+    if lower_path.endswith(".png"):
+        return "image/png"
+    if lower_path.endswith(".webp"):
+        return "image/webp"
+    return "image/jpeg"
 
 
 def get_poke(query):
@@ -343,7 +393,6 @@ class DexUI(Panel):
         self.body = BoxLayout(orientation="vertical", spacing=8)
         self.left_pane = BoxLayout(orientation="vertical", spacing=6)
 
-        # In-app viewfinder container (shows live camera when supported or viewfinder status)
         self.bezel = Panel(bg=(0.12, 0.14, 0.16, 1), padding=4, orientation="vertical")
         self.viewfinder_placeholder = Label(
             text="IN-APP VIEWFINDER\nTap LIVE CAM or SNAP & SCAN",
@@ -601,44 +650,48 @@ class DexUI(Panel):
 
     def on_snap_and_scan(self, inst):
         stop_speaking()
-        if not GEMINI_API_KEY or GEMINI_API_KEY == "AQ.Ab8RN6KHcp8AR09tHovZWsPZDbNPi36qpjgQFV1hsljycfOTcg":
-            self._set_info("Add your Gemini API key first to identify camera scans.")
+        api_key = get_gemini_api_key()
+        if not api_key:
+            self._set_info("Set GEMINI_API_KEY in your environment or secrets.py to scan.")
             self.speech = "Camera scanner offline. API key missing."
             speak(self.speech)
             return
 
-        # If live viewfinder is active, grab a frame straight from it
+        capture_path = get_capture_path()
+
         if self.live_cam is not None:
             try:
-                if os.path.exists(CAPTURE_PATH):
-                    os.remove(CAPTURE_PATH)
-                self.live_cam.export_to_png(CAPTURE_PATH)
-                if os.path.exists(CAPTURE_PATH) and os.path.getsize(CAPTURE_PATH) > 0:
-                    self._identify_capture_file(CAPTURE_PATH, mime="image/png")
+                if os.path.exists(capture_path):
+                    os.remove(capture_path)
+                self.live_cam.export_to_png(capture_path)
+                if os.path.exists(capture_path) and os.path.getsize(capture_path) > 0:
+                    self._identify_capture_file(capture_path, mime="image/png", api_key=api_key)
                     return
             except Exception as e:
                 print("[Viewfinder Capture]:", e)
 
-        if os.path.exists(CAPTURE_PATH) and self._awaiting_camera_result:
-            self._identify_capture_file(CAPTURE_PATH, mime="image/jpeg")
+        if os.path.exists(capture_path) and os.path.getsize(capture_path) > 0 and self._awaiting_camera_result:
+            self._identify_capture_file(capture_path, mime=detect_mime_type(capture_path), api_key=api_key)
             self._awaiting_camera_result = False
             return
 
         self._awaiting_camera_result = True
         self.viewfinder_placeholder.text = "CAMERA ACTIVE\nSnap Pokémon, then return and tap SNAP & SCAN"
-        if not launch_external_camera():
+        if not launch_external_camera(capture_path):
             self.viewfinder_placeholder.text = "Open your Camera app, snap Pokémon, then tap SNAP & SCAN"
 
     def on_resume_from_camera(self):
         if not self._awaiting_camera_result:
             return
         self._awaiting_camera_result = False
-        if os.path.exists(CAPTURE_PATH) and os.path.getsize(CAPTURE_PATH) > 0:
-            self._identify_capture_file(CAPTURE_PATH, mime="image/jpeg")
+        capture_path = get_capture_path()
+        api_key = get_gemini_api_key()
+        if os.path.exists(capture_path) and os.path.getsize(capture_path) > 0 and api_key:
+            self._identify_capture_file(capture_path, mime=detect_mime_type(capture_path), api_key=api_key)
         else:
             self.viewfinder_placeholder.text = "IN-APP VIEWFINDER\nTap LIVE CAM or SNAP & SCAN"
 
-    def _identify_capture_file(self, path, mime="image/jpeg"):
+    def _identify_capture_file(self, path, mime="image/jpeg", api_key=""):
         self.viewfinder_placeholder.text = "IDENTIFYING POKÉMON..."
         self._set_info("Analyzing camera image...")
         speak("Analyzing target.")
@@ -653,7 +706,7 @@ class DexUI(Panel):
                     b64 = base64.b64encode(f.read()).decode("utf-8")
                 url = (
                     "https://generativelanguage.googleapis.com/v1beta/models/"
-                    "gemini-2.5-flash:generateContent?key=" + GEMINI_API_KEY
+                    "gemini-2.5-flash:generateContent?key=" + api_key
                 )
                 payload = {
                     "contents": [
