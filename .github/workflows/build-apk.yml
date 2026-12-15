@@ -43,7 +43,7 @@ jobs:
           path: |
             ~/.buildozer
             .buildozer
-          key: buildozer-perm-v1-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-clean-v1-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Prepare Android SDK and sdkmanager path
         run: |
@@ -63,18 +63,10 @@ jobs:
       - name: Build APK with Buildozer
         run: |
           rm -rf .buildozer/android/platform/build-*
-          set -o pipefail
-          buildozer android debug 2>&1 | tee build.log || {
-            echo "=== ACTUAL FAILURE LINES ==="
-            grep -iE "(error:|exception|failed|no module named|undefined reference|command failed)" build.log | tail -n 35 || true
-            echo "=== LAST 25 LINES ==="
-            tail -n 25 build.log
-            exit 1
-          }
+          buildozer android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: pokedex-debug-apk
           path: bin/*.apk
-          
