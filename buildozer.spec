@@ -1,8 +1,8 @@
 [app]
-android.api = 33
+android.api = 34
 android.minapi = 21
 android.ndk = 25b
-android.build_tools_version = 33.0.2
+android.build_tools = 34.0.0
 title = Pokédex
 package.name = pokedex
 package.domain = org.aineliwe.pokedex
