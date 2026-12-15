@@ -1,10 +1,10 @@
 import base64
 import io
+import json
 import os
 import threading
-import time
-
-import requests
+import urllib.error
+import urllib.request
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -23,7 +23,7 @@ try:
 except ImportError:
     local_secrets = None
 
-DEFAULT_GEMINI_API_KEY = "REPLACE_WITH_YOUR_AIza_KEY"
+DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6KR26HeiCyK7frrl31PrDvwA592Q4h9NKKoYNzpBDgClw"
 
 
 def get_gemini_api_key():
@@ -34,8 +34,39 @@ def get_gemini_api_key():
         secret_key = str(getattr(local_secrets, "GEMINI_API_KEY", "") or "").strip()
         if secret_key:
             return secret_key
-    key = DEFAULT_GEMINI_API_KEY.strip()
-    return "" if key == "REPLACE_WITH_YOUR_AIza_KEY" else key
+    return DEFAULT_GEMINI_API_KEY.strip()
+
+
+def _http_get_json(url, timeout=12):
+    req = urllib.request.Request(url, headers={"User-Agent": "PokedexApp/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _http_get_bytes(url, timeout=12):
+    req = urllib.request.Request(url, headers={"User-Agent": "PokedexApp/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _http_post_json(url, payload, timeout=15):
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json", "User-Agent": "PokedexApp/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {e.code}: {e.reason} {body[:200]}".strip()) from e
 
 
 def get_work_dir():
@@ -65,152 +96,97 @@ GEN_RANGES = {
     "gen9": (906, 1025),
 }
 
-_tts_lock = threading.Lock()
 _speech_generation = 0
-_mixer_ready = False
 _android_tts = None
 _android_tts_ready = False
+_android_tts_listener = None
 _species_index = {}
 _max_dex_id = 1025
 
 
-def ensure_mixer():
-    global _mixer_ready
-    if _mixer_ready:
-        return True
+def _ensure_android_tts_main(*args):
+    global _android_tts, _android_tts_ready, _android_tts_listener
+    if platform != "android":
+        return
     try:
-        import pygame
+        from jnius import PythonJavaClass, autoclass, java_method
 
-        if not pygame.mixer.get_init():
-            pygame.mixer.init()
-        _mixer_ready = True
-        return True
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        AndroidTTS = autoclass("android.speech.tts.TextToSpeech")
+        Locale = autoclass("java.util.Locale")
+
+        class _InitListener(PythonJavaClass):
+            __javainterfaces__ = ["android/speech/tts/TextToSpeech$OnInitListener"]
+            __javacontext__ = "app"
+
+            @java_method("(I)V")
+            def onInit(self, status):
+                global _android_tts_ready
+                if status == AndroidTTS.SUCCESS:
+                    _android_tts_ready = True
+                    try:
+                        if _android_tts is not None:
+                            _android_tts.setLanguage(Locale.US)
+                    except Exception as e:
+                        print("[TTS Lang]:", e)
+
+        if _android_tts is None:
+            _android_tts_listener = _InitListener()
+            _android_tts = AndroidTTS(PythonActivity.mActivity, _android_tts_listener)
     except Exception as e:
-        print("[Mixer]:", e)
-        return False
+        print("[AndroidTTS Init]:", e)
 
 
 def stop_speaking():
     global _speech_generation
     _speech_generation += 1
-    try:
-        import pygame
-
-        if pygame.mixer.get_init() and pygame.mixer.music.get_busy():
-            pygame.mixer.music.stop()
-    except Exception as e:
-        print("[Stop Mixer]:", e)
-
     if platform == "android" and _android_tts is not None:
         try:
             _android_tts.stop()
         except Exception as e:
-            print("[Stop AndroidTTS]:", e)
-
-
-def _init_android_tts_main_thread(*args):
-    global _android_tts, _android_tts_ready
-    if platform != "android":
-        return
-    try:
-        from jnius import autoclass
-
-        PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        AndroidTTS = autoclass("android.speech.tts.TextToSpeech")
-        if _android_tts is None:
-            _android_tts = AndroidTTS(PythonActivity.mActivity, None)
-        _android_tts_ready = True
-    except Exception as e:
-        print("[Init AndroidTTS]:", e)
-
-
-def _android_native_speak(text, gen_id):
-    global _android_tts
-    if platform != "android" or gen_id != _speech_generation:
-        return False
-
-    if _android_tts is None:
-        Clock.schedule_once(_init_android_tts_main_thread, 0)
-        for _ in range(15):
-            if _android_tts is not None or gen_id != _speech_generation:
-                break
-            time.sleep(0.05)
-
-    if _android_tts is None or gen_id != _speech_generation:
-        return False
-
-    try:
-        from jnius import autoclass
-
-        Locale = autoclass("java.util.Locale")
-        AndroidTTS = autoclass("android.speech.tts.TextToSpeech")
-        try:
-            _android_tts.setLanguage(Locale.US)
-        except Exception:
-            pass
-        if gen_id != _speech_generation:
-            return False
-        try:
-            _android_tts.speak(text, AndroidTTS.QUEUE_FLUSH, None, None)
-        except TypeError:
-            _android_tts.speak(text, AndroidTTS.QUEUE_FLUSH, None)
-        return True
-    except Exception as e:
-        print("[AndroidTTS]:", e)
-        return False
+            print("[Stop TTS]:", e)
 
 
 def speak(text):
     stop_speaking()
     gen_id = _speech_generation
     clean = (
-        text.replace("\n", " ")
+        str(text or "")
+        .replace("\n", " ")
         .replace("\f", " ")
         .replace("POKéMON", "Pokémon")
         .strip()
     )
-    if not clean:
+    if not clean or platform != "android":
         return
 
-    def run():
-        with _tts_lock:
-            if gen_id != _speech_generation:
-                return
-            if platform == "android":
-                _android_native_speak(clean, gen_id)
-                return
-
-            work_dir = get_work_dir()
-            mp3_path = os.path.join(work_dir, f"voice_{gen_id}_{int(time.time() * 1000)}.mp3")
+    def _do_speak(*args):
+        if gen_id != _speech_generation:
+            return
+        if _android_tts is None:
+            _ensure_android_tts_main()
+        if _android_tts is None:
+            return
+        try:
+            AndroidTTS = autoclass("android.speech.tts.TextToSpeech")
             try:
-                from gtts import gTTS
+                _android_tts.speak(clean, AndroidTTS.QUEUE_FLUSH, None, f"dex_{gen_id}")
+            except TypeError:
+                _android_tts.speak(clean, AndroidTTS.QUEUE_FLUSH, None)
+        except Exception as e:
+            print("[AndroidTTS Speak]:", e)
 
-                gTTS(text=clean, lang="en", tld="com").save(mp3_path)
-                if gen_id != _speech_generation:
-                    return
-                if ensure_mixer():
-                    import pygame
+    try:
+        from jnius import autoclass  # noqa: F401
+    except Exception as e:
+        print("[jnius]:", e)
+        return
 
-                    if pygame.mixer.music.get_busy():
-                        pygame.mixer.music.stop()
-                    pygame.mixer.music.load(mp3_path)
-                    pygame.mixer.music.play()
-                    while pygame.mixer.music.get_busy():
-                        if gen_id != _speech_generation:
-                            pygame.mixer.music.stop()
-                            break
-                        time.sleep(0.1)
-                    pygame.mixer.music.unload()
-            except Exception as e:
-                print("[gTTS/Pygame]:", e)
-            finally:
-                try:
-                    if os.path.exists(mp3_path):
-                        os.remove(mp3_path)
-                except OSError:
-                    pass
-
-    threading.Thread(target=run, daemon=True).start()
+    if not _android_tts_ready:
+        _ensure_android_tts_main()
+        Clock.schedule_once(_do_speak, 0.45)
+    else:
+        Clock.schedule_once(_do_speak, 0)
 
 
 def launch_external_camera(capture_path):
@@ -243,9 +219,8 @@ def launch_external_camera(capture_path):
 def load_full_species_index():
     global _species_index, _max_dex_id
     try:
-        r = requests.get("https://pokeapi.co/api/v2/pokemon-species?limit=2000", timeout=15)
-        r.raise_for_status()
-        results = r.json().get("results", [])
+        data = _http_get_json("https://pokeapi.co/api/v2/pokemon-species?limit=2000", timeout=15)
+        results = data.get("results", [])
         idx = {}
         highest = 0
         for item in results:
@@ -338,11 +313,8 @@ def get_poke(query):
     target = resolve_query_target(query)
     if target is None:
         return None
-    r = requests.get(f"https://pokeapi.co/api/v2/pokemon/{target}", timeout=10)
-    if r.status_code != 200:
-        return None
-    d = r.json()
-    sp = requests.get(d["species"]["url"], timeout=10).json()
+    d = _http_get_json(f"https://pokeapi.co/api/v2/pokemon/{target}", timeout=10)
+    sp = _http_get_json(d["species"]["url"], timeout=10)
     cat = next(
         (g["genus"] for g in sp.get("genera", []) if g["language"]["name"] == "en"),
         "Unknown Pokémon",
@@ -544,10 +516,10 @@ class DexUI(Panel):
 
         self.bind(size=self._apply_orientation_layout)
         Clock.schedule_once(lambda dt: self._apply_orientation_layout(), 0)
-        Clock.schedule_once(_init_android_tts_main_thread, 0.2)
+        Clock.schedule_once(_ensure_android_tts_main, 0.1)
         Clock.schedule_once(
             lambda dt: threading.Thread(target=self._init_index_and_greet, daemon=True).start(),
-            0.5,
+            0.4,
         )
 
     def _apply_orientation_layout(self, *args):
@@ -559,14 +531,14 @@ class DexUI(Panel):
 
         if is_landscape:
             self.body.orientation = "horizontal"
-            self.left_pane.size_hint = (0.48, 1.0)
+            self.left_pane.size_hint = (0.52, 1.0)
             self.bezel.size_hint = (1.0, 1.0)
-            self.scr.size_hint = (0.52, 1.0)
+            self.scr.size_hint = (0.48, 1.0)
         else:
             self.body.orientation = "vertical"
-            self.left_pane.size_hint = (1.0, 0.54)
+            self.left_pane.size_hint = (1.0, 0.56)
             self.bezel.size_hint = (1.0, 1.0)
-            self.scr.size_hint = (1.0, 0.46)
+            self.scr.size_hint = (1.0, 0.44)
 
     def stop_viewfinder(self):
         if self.live_cam is not None:
@@ -631,17 +603,17 @@ class DexUI(Panel):
 
     def _set_sprite(self, url):
         if not url:
-          Clock.schedule_once(lambda dt: setattr(self.sprite, "texture", None), 0)
+            Clock.schedule_once(lambda dt: setattr(self.sprite, "texture", None), 0)
             return
 
         def run():
             try:
-                r = requests.get(url, timeout=12)
-                if r.status_code == 200 and r.content:
-                    ext = detect_image_ext(r.content, url)
-                    core_img = CoreImage(io.BytesIO(r.content), ext=ext)
+                raw = _http_get_bytes(url, timeout=12)
+                if raw:
+                    ext = detect_image_ext(raw, url)
+                    core_img = CoreImage(io.BytesIO(raw), ext=ext)
                     Clock.schedule_once(lambda dt: self._apply_texture(core_img), 0)
-            except Exception as e:
+ except Exception as e:
                 print("[Sprite]:", e)
 
         threading.Thread(target=run, daemon=True).start()
@@ -690,7 +662,7 @@ class DexUI(Panel):
         stop_speaking()
         api_key = get_gemini_api_key()
         if not api_key:
-            self._set_info("Set a valid Gemini AIza... API key in DEFAULT_GEMINI_API_KEY or secrets.py.")
+            self._set_info("Put your Gemini API key in DEFAULT_GEMINI_API_KEY.")
             self.speech = "Camera scanner offline. API key missing."
             speak(self.speech)
             return
@@ -756,9 +728,8 @@ class DexUI(Panel):
                         }
                     ]
                 }
-                resp = requests.post(url, json=payload, timeout=15)
-                resp.raise_for_status()
-                raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                resp_json = _http_post_json(url, payload, timeout=15)
+                raw_text = resp_json["candidates"][0]["content"]["parts"][0]["text"]
                 name = raw_text.strip().lower().replace(".", "").replace("'", "")
                 Clock.schedule_once(
                     lambda dt: setattr(
