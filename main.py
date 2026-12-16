@@ -25,13 +25,13 @@ except ImportError:
 
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_VISION_MODEL = "qwen/qwen3.8-27b"
-DEFAULT_GROQ_API_KEY = "Gsk_fgJnE5tJ7p7TPkJ94y8nWGdyb3FYhX6MMysOqwQKrsbxYYqnZ9Ls"
+DEFAULT_GROQ_API_KEY = "gsk_fgjne5tj7p7tpkj94y8nwgdyb3fyhx6mmysowqkrsbxyyqnz9ls"
 SCAN_TIMEOUT_SECONDS = 90
 
 
 def get_groq_api_key():
     key = str(DEFAULT_GROQ_API_KEY or "").strip().strip('"').strip("'")
-    return key if key else "Gsk_fgJnE5tJ7p7TPkJ94y8nWGdyb3FYhX6MMysOqwQKrsbxYYqnZ9Ls"
+    return key if key else "gsk_fgjne5tj7p7tpkj94y8nwgdyb3fyhx6mmysowqkrsbxyyqnz9ls"
 
 
 def _ssl_context():
