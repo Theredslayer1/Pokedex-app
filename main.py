@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import os
+import ssl
 import threading
 import urllib.error
 import urllib.request
@@ -17,19 +18,33 @@ from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 
+try:
+    import certifi
+except ImportError:
+    certifi = None
+
 DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6KR26HeiCyK7frrl31PrDvwA592Q4h9NKKoYNzpBDgClw"
-SCAN_TIMEOUT_SECONDS = 45
+SCAN_TIMEOUT_SECONDS = 90
 
 
-def _http_get_json(url, timeout=12):
+def _ssl_context():
+    if certifi is not None:
+        return ssl.create_default_context(cafile=certifi.where())
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def _http_get_json(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": "PokedexApp/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _http_get_bytes(url, timeout=12):
+def _http_get_bytes(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": "PokedexApp/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
         return resp.read()
 
 
@@ -42,7 +57,7 @@ def _http_post_json(url, payload, timeout=SCAN_TIMEOUT_SECONDS):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         body = ""
@@ -70,8 +85,8 @@ def get_poke(query):
     if not q:
         return None
     target = int(q) if q.isdigit() else q.replace(" ", "-")
-    d = _http_get_json(f"https://pokeapi.co/api/v2/pokemon/{target}", timeout=12)
-    sp = _http_get_json(d["species"]["url"], timeout=12)
+    d = _http_get_json(f"https://pokeapi.co/api/v2/pokemon/{target}", timeout=15)
+    sp = _http_get_json(d["species"]["url"], timeout=15)
     cat = next(
         (g["genus"] for g in sp.get("genera", []) if g["language"]["name"] == "en"),
         "Unknown Pokémon",
@@ -338,7 +353,7 @@ class DexUI(Panel):
 
         def run():
             try:
-                raw = _http_get_bytes(url, timeout=12)
+                raw = _http_get_bytes(url, timeout=15)
                 if raw:
                     ext = "jpg" if raw.startswith(b"\xff\xd8\xff") else "png"
                     core_img = CoreImage(io.BytesIO(raw), ext=ext)
