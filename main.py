@@ -23,8 +23,13 @@ try:
 except ImportError:
     certifi = None
 
-DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6KR26HeiCyK7frrl31PrDvwA592Q4h9NKKoYNzpBDgClw"
+DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6IWhKtNtF8IrpWBXfWXogKTvIOYjLnab0ODx0drbMm_lg"
 SCAN_TIMEOUT_SECONDS = 90
+
+
+def get_gemini_api_key():
+    key = (DEFAULT_GEMINI_API_KEY or "").strip()
+    return key if key else "AQ.Ab8RN6IWhKtNtF8IrpWBXfWXogKTvIOYjLnab0ODx0drbMm_lg"
 
 
 def _ssl_context():
@@ -394,6 +399,7 @@ class DexUI(Panel):
 
     def on_snap_and_scan(self, inst):
         capture_path = get_capture_path()
+        api_key = get_gemini_api_key()
         if self.live_cam is None:
             self._set_info("Turn on LIVE CAM first, then tap SNAP & SCAN.")
             return
@@ -419,7 +425,7 @@ class DexUI(Panel):
 
                 url = (
                     "https://generativelanguage.googleapis.com/v1beta/models/"
-                    "gemini-2.5-flash:generateContent?key=" + DEFAULT_GEMINI_API_KEY
+                    "gemini-2.5-flash:generateContent?key=" + api_key
                 )
                 payload = {
                     "contents": [
