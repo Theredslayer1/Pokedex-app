@@ -23,13 +23,13 @@ try:
 except ImportError:
     certifi = None
 
-DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6IWhKtNtF8IrpWBXfWXogKTvIOYjLnab0ODx0drbMm_lg"
+DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6JVChVWrPYY-ux07FaIpqRxtfkYRmo2rReiENov8i2A0A"
 SCAN_TIMEOUT_SECONDS = 90
 
 
 def get_gemini_api_key():
-    key = (DEFAULT_GEMINI_API_KEY or "").strip()
-    return key if key else "AQ.Ab8RN6IWhKtNtF8IrpWBXfWXogKTvIOYjLnab0ODx0drbMm_lg"
+    key = str(DEFAULT_GEMINI_API_KEY or "").strip().strip('"').strip("'")
+    return key if key else "AQ.Ab8RN6JVChVWrPYY-ux07FaIpqRxtfkYRmo2rReiENov8i2A0A"
 
 
 def _ssl_context():
@@ -53,12 +53,15 @@ def _http_get_bytes(url, timeout=15):
         return resp.read()
 
 
-def _http_post_json(url, payload, timeout=SCAN_TIMEOUT_SECONDS):
+def _http_post_json(url, payload, headers=None, timeout=SCAN_TIMEOUT_SECONDS):
     data = json.dumps(payload).encode("utf-8")
+    req_headers = {"Content-Type": "application/json", "User-Agent": "PokedexApp/1.0"}
+    if headers:
+        req_headers.update(headers)
     req = urllib.request.Request(
         url,
         data=data,
-        headers={"Content-Type": "application/json", "User-Agent": "PokedexApp/1.0"},
+        headers=req_headers,
         method="POST",
     )
     try:
@@ -293,23 +296,35 @@ class DexUI(Panel):
         self.bind(size=self._apply_orientation_layout)
         Clock.schedule_once(lambda dt: self._apply_orientation_layout(), 0)
 
+    def _sync_camera_to_bezel(self, *args):
+        if self.live_cam is None:
+            return
+        try:
+            self.live_cam.size_hint = (1.0, 1.0)
+            self.live_cam.pos = self.bezel.pos
+            self.live_cam.size = self.bezel.size
+            self.live_cam.canvas.ask_update()
+        except Exception as e:
+            print("[Sync Cam]:", e)
+
     def _apply_orientation_layout(self, *args):
         is_landscape = self.width >= self.height
         mode = "landscape" if is_landscape else "portrait"
-        if mode == self._last_orientation:
-            return
-        self._last_orientation = mode
+        if mode != self._last_orientation:
+            self._last_orientation = mode
 
-        if is_landscape:
-            self.body.orientation = "horizontal"
-            self.left_pane.size_hint = (0.56, 1.0)
-            self.bezel.size_hint = (1.0, 1.0)
-            self.scr.size_hint = (0.44, 1.0)
-        else:
-            self.body.orientation = "vertical"
-            self.left_pane.size_hint = (1.0, 0.62)
-            self.bezel.size_hint = (1.0, 1.0)
-            self.scr.size_hint = (1.0, 0.38)
+            if is_landscape:
+                self.body.orientation = "horizontal"
+                self.left_pane.size_hint = (0.56, 1.0)
+                self.bezel.size_hint = (1.0, 1.0)
+                self.scr.size_hint = (0.44, 1.0)
+            else:
+                self.body.orientation = "vertical"
+                self.left_pane.size_hint = (1.0, 0.62)
+                self.bezel.size_hint = (1.0, 1.0)
+                self.scr.size_hint = (1.0, 0.38)
+
+        Clock.schedule_once(self._sync_camera_to_bezel, 0.05)
 
     def on_toggle_viewfinder(self, inst):
         if self.live_cam is not None:
@@ -329,10 +344,11 @@ class DexUI(Panel):
 
             if self.viewfinder_placeholder.parent is not None:
                 self.bezel.remove_widget(self.viewfinder_placeholder)
-            cam = Camera(index=0, resolution=(640, 480), play=True)
+            cam = Camera(index=0, resolution=(640, 480), play=True, size_hint=(1.0, 1.0))
             self.bezel.add_widget(cam)
             self.live_cam = cam
             self.cam_toggle_btn.text = "STOP CAM"
+            Clock.schedule_once(self._sync_camera_to_bezel, 0.05)
         except Exception as e:
             print("[Live Cam]:", e)
             if self.viewfinder_placeholder.parent is None:
@@ -425,7 +441,7 @@ class DexUI(Panel):
 
                 url = (
                     "https://generativelanguage.googleapis.com/v1beta/models/"
-                    "gemini-2.5-flash:generateContent?key=" + api_key
+                    "gemini-2.5-flash:generateContent"
                 )
                 payload = {
                     "contents": [
@@ -443,7 +459,12 @@ class DexUI(Panel):
                         }
                     ]
                 }
-                resp_json = _http_post_json(url, payload, timeout=SCAN_TIMEOUT_SECONDS)
+                resp_json = _http_post_json(
+                    url,
+                    payload,
+                    headers={"x-goog-api-key": api_key},
+                    timeout=SCAN_TIMEOUT_SECONDS,
+                )
                 raw_text = resp_json["candidates"][0]["content"]["parts"][0]["text"]
                 name = raw_text.strip().lower().replace(".", "").replace("'", "")
                 if not name or name == "none":
