@@ -24,6 +24,7 @@ except ImportError:
     local_secrets = None
 
 DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6KR26HeiCyK7frrl31PrDvwA592Q4h9NKKoYNzpBDgClw"
+SCAN_TIMEOUT_SECONDS = 45
 
 
 def get_gemini_api_key():
@@ -34,22 +35,23 @@ def get_gemini_api_key():
         secret_key = str(getattr(local_secrets, "GEMINI_API_KEY", "") or "").strip()
         if secret_key:
             return secret_key
-    return DEFAULT_GEMINI_API_KEY.strip()
+    key = DEFAULT_GEMINI_API_KEY.strip()
+    return key or DEFAULT_GEMINI_API_KEY
 
 
-def _http_get_json(url, timeout=12):
+def _http_get_json(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": "PokedexApp/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _http_get_bytes(url, timeout=12):
+def _http_get_bytes(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": "PokedexApp/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
 
-def _http_post_json(url, payload, timeout=15):
+def _http_post_json(url, payload, timeout=SCAN_TIMEOUT_SECONDS):
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -313,8 +315,8 @@ def get_poke(query):
     target = resolve_query_target(query)
     if target is None:
         return None
-    d = _http_get_json(f"https://pokeapi.co/api/v2/pokemon/{target}", timeout=10)
-    sp = _http_get_json(d["species"]["url"], timeout=10)
+    d = _http_get_json(f"https://pokeapi.co/api/v2/pokemon/{target}", timeout=12)
+    sp = _http_get_json(d["species"]["url"], timeout=12)
     cat = next(
         (g["genus"] for g in sp.get("genera", []) if g["language"]["name"] == "en"),
         "Unknown Pokémon",
@@ -364,8 +366,8 @@ class DexUI(Panel):
             border=(0.52, 0.04, 0.08, 1),
             bw=4,
             orientation="vertical",
-            padding=10,
-            spacing=8,
+            padding=8,
+            spacing=6,
             **kw,
         )
         self.dex_id = 0
@@ -376,28 +378,33 @@ class DexUI(Panel):
         self.speech = "Pokédex online. Ready to scan Pokémon."
 
         self.top_bar = Panel(
-            bg=(0.52, 0.04, 0.08, 1), size_hint_y=None, height=54, padding=[10, 6], spacing=8
+            bg=(0.52, 0.04, 0.08, 1), size_hint_y=None, height=50, padding=[10, 5], spacing=8
         )
         lens = Button(
             size_hint=(None, None),
-            size=(42, 42),
+            size=(40, 40),
             background_normal="",
             background_color=(0.16, 0.76, 0.98, 1),
             color=(0.1, 0.1, 0.12, 1),
             bold=True,
         )
         lens.bind(on_press=self.on_toggle_viewfinder)
-        leds = BoxLayout(size_hint_x=None, width=70, spacing=5, padding=[0, 13])
+        leds = BoxLayout(size_hint_x=None, width=70, spacing=5, padding=[0, 12])
         for c in ((0.95, 0.15, 0.15, 1), (0.95, 0.78, 0.14, 1), (0.2, 0.85, 0.35, 1)):
             leds.add_widget(Button(background_normal="", background_color=c, disabled=True))
         self.top_bar.add_widget(lens)
         self.top_bar.add_widget(leds)
         self.top_bar.add_widget(Label(text="POKÉDEX // NATIONAL", bold=True))
 
-        self.body = BoxLayout(orientation="vertical", spacing=8)
-        self.left_pane = BoxLayout(orientation="vertical", spacing=6)
+        self.body = BoxLayout(orientation="vertical", spacing=6)
+        self.left_pane = BoxLayout(orientation="vertical", spacing=5)
 
-        self.bezel = Panel(bg=(0.12, 0.14, 0.16, 1), padding=4, orientation="vertical")
+        self.bezel = Panel(
+            bg=(0.12, 0.14, 0.16, 1),
+            padding=4,
+            orientation="vertical",
+            size_hint=(1.0, 1.0),
+        )
         self.viewfinder_placeholder = Label(
             text="IN-APP VIEWFINDER\nTap LIVE CAM or SNAP & SCAN",
             color=(0.90, 0.96, 0.98, 1),
@@ -406,7 +413,7 @@ class DexUI(Panel):
         self.bezel.add_widget(self.viewfinder_placeholder)
         self.left_pane.add_widget(self.bezel)
 
-        srow = BoxLayout(size_hint_y=None, height=42, spacing=6)
+        srow = BoxLayout(size_hint_y=None, height=40, spacing=6)
         self.inp = TextInput(
             hint_text="Name, Dex #, or gen1..gen9",
             multiline=False,
@@ -426,7 +433,7 @@ class DexUI(Panel):
         srow.add_widget(sbtn)
         self.left_pane.add_widget(srow)
 
-        arow = BoxLayout(size_hint_y=None, height=40, spacing=6)
+        arow = BoxLayout(size_hint_y=None, height=38, spacing=6)
         self.cam_toggle_btn = Button(
             text="LIVE CAM",
             background_normal="",
@@ -492,7 +499,7 @@ class DexUI(Panel):
         self.body.add_widget(self.left_pane)
         self.body.add_widget(self.scr)
 
-        self.nav = BoxLayout(size_hint_y=None, height=38, spacing=8)
+        self.nav = BoxLayout(size_hint_y=None, height=36, spacing=8)
         pbtn = Button(
             text="< PREV",
             background_normal="",
@@ -531,14 +538,14 @@ class DexUI(Panel):
 
         if is_landscape:
             self.body.orientation = "horizontal"
-            self.left_pane.size_hint = (0.52, 1.0)
+            self.left_pane.size_hint = (0.56, 1.0)
             self.bezel.size_hint = (1.0, 1.0)
-            self.scr.size_hint = (0.48, 1.0)
+            self.scr.size_hint = (0.44, 1.0)
         else:
             self.body.orientation = "vertical"
-            self.left_pane.size_hint = (1.0, 0.56)
+            self.left_pane.size_hint = (1.0, 0.62)
             self.bezel.size_hint = (1.0, 1.0)
-            self.scr.size_hint = (1.0, 0.44)
+            self.scr.size_hint = (1.0, 0.38)
 
     def stop_viewfinder(self):
         if self.live_cam is not None:
@@ -587,6 +594,7 @@ class DexUI(Panel):
         except Exception as e:
             print("[Init]:", e)
             self._set_info("Ready. Enter a Pokémon name or Dex #.")
+            speak(self.speech)
 
     def _step(self, d):
         stop_speaking()
@@ -608,12 +616,12 @@ class DexUI(Panel):
 
         def run():
             try:
-                raw = _http_get_bytes(url, timeout=12)
+                raw = _http_get_bytes(url, timeout=15)
                 if raw:
-                    ext = detect_image_ext(raw, url)
+          ext = detect_image_ext(raw, url)
                     core_img = CoreImage(io.BytesIO(raw), ext=ext)
                     Clock.schedule_once(lambda dt: self._apply_texture(core_img), 0)
- except Exception as e:
+            except Exception as e:
                 print("[Sprite]:", e)
 
         threading.Thread(target=run, daemon=True).start()
@@ -661,12 +669,6 @@ class DexUI(Panel):
     def on_snap_and_scan(self, inst):
         stop_speaking()
         api_key = get_gemini_api_key()
-        if not api_key:
-            self._set_info("Put your Gemini API key in DEFAULT_GEMINI_API_KEY.")
-            self.speech = "Camera scanner offline. API key missing."
-            speak(self.speech)
-            return
-
         capture_path = get_capture_path()
 
         if self.live_cam is not None:
@@ -696,14 +698,15 @@ class DexUI(Panel):
         self._awaiting_camera_result = False
         capture_path = get_capture_path()
         api_key = get_gemini_api_key()
-        if os.path.exists(capture_path) and os.path.getsize(capture_path) > 0 and api_key:
+        if os.path.exists(capture_path) and os.path.getsize(capture_path) > 0:
             self._identify_capture_file(capture_path, mime=detect_mime_type(capture_path), api_key=api_key)
         else:
             self.viewfinder_placeholder.text = "IN-APP VIEWFINDER\nTap LIVE CAM or SNAP & SCAN"
 
     def _identify_capture_file(self, path, mime="image/jpeg", api_key=""):
+        effective_key = (api_key or get_gemini_api_key() or DEFAULT_GEMINI_API_KEY).strip()
         self.viewfinder_placeholder.text = "IDENTIFYING POKÉMON..."
-        self._set_info("Analyzing camera image...")
+        self._set_info("Analyzing camera image (up to 45s)...")
         speak("Analyzing target.")
         prompt_text = (
             "Identify the Pokémon in this image. Reply ONLY with the exact "
@@ -716,7 +719,7 @@ class DexUI(Panel):
                     b64 = base64.b64encode(f.read()).decode("utf-8")
                 url = (
                     "https://generativelanguage.googleapis.com/v1beta/models/"
-                    "gemini-2.5-flash:generateContent?key=" + api_key
+                    "gemini-2.5-flash:generateContent?key=" + effective_key
                 )
                 payload = {
                     "contents": [
@@ -728,7 +731,7 @@ class DexUI(Panel):
                         }
                     ]
                 }
-                resp_json = _http_post_json(url, payload, timeout=15)
+                resp_json = _http_post_json(url, payload, timeout=SCAN_TIMEOUT_SECONDS)
                 raw_text = resp_json["candidates"][0]["content"]["parts"][0]["text"]
                 name = raw_text.strip().lower().replace(".", "").replace("'", "")
                 Clock.schedule_once(
