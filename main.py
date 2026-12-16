@@ -23,13 +23,15 @@ try:
 except ImportError:
     certifi = None
 
-DEFAULT_GEMINI_API_KEY = "AQ.Ab8RN6JVChVWrPYY-ux07FaIpqRxtfkYRmo2rReiENov8i2A0A"
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_VISION_MODEL = "qwen/qwen3.8-27b"
+DEFAULT_GROQ_API_KEY = "Gsk_fgJnE5tJ7p7TPkJ94y8nWGdyb3FYhX6MMysOqwQKrsbxYYqnZ9Ls"
 SCAN_TIMEOUT_SECONDS = 90
 
 
-def get_gemini_api_key():
-    key = str(DEFAULT_GEMINI_API_KEY or "").strip().strip('"').strip("'")
-    return key if key else "AQ.Ab8RN6JVChVWrPYY-ux07FaIpqRxtfkYRmo2rReiENov8i2A0A"
+def get_groq_api_key():
+    key = str(DEFAULT_GROQ_API_KEY or "").strip().strip('"').strip("'")
+    return key if key else "Gsk_fgJnE5tJ7p7TPkJ94y8nWGdyb3FYhX6MMysOqwQKrsbxYYqnZ9Ls"
 
 
 def _ssl_context():
@@ -415,12 +417,12 @@ class DexUI(Panel):
 
     def on_snap_and_scan(self, inst):
         capture_path = get_capture_path()
-        api_key = get_gemini_api_key()
+        api_key = get_groq_api_key()
         if self.live_cam is None:
             self._set_info("Turn on LIVE CAM first, then tap SNAP & SCAN.")
             return
 
-        self._set_info(f"Scanning image (up to {SCAN_TIMEOUT_SECONDS}s)...")
+        self._set_info(f"Scanning image with Groq (up to {SCAN_TIMEOUT_SECONDS}s)...")
 
         def run():
             try:
@@ -439,33 +441,35 @@ class DexUI(Panel):
                 with open(capture_path, "rb") as f:
                     b64 = base64.b64encode(f.read()).decode("utf-8")
 
-                url = (
-                    "https://generativelanguage.googleapis.com/v1beta/models/"
-                    "gemini-2.5-flash:generateContent"
-                )
                 payload = {
-                    "contents": [
+                    "model": GROQ_VISION_MODEL,
+                    "messages": [
                         {
-                            "parts": [
+                            "role": "user",
+                            "content": [
                                 {
+                                    "type": "text",
                                     "text": (
                                         "Identify the Pokémon in this image. Reply ONLY with the "
                                         "exact lowercase English name (e.g. pikachu, charizard). "
                                         "If none, reply NONE."
-                                    )
+                                    ),
                                 },
-                                {"inline_data": {"mime_type": "image/png", "data": b64}},
-                            ]
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": f"data:image/png;base64,{b64}"},
+                                },
+                            ],
                         }
-                    ]
+                    ],
                 }
                 resp_json = _http_post_json(
-                    url,
+                    GROQ_API_URL,
                     payload,
-                    headers={"x-goog-api-key": api_key},
+                    headers={"Authorization": f"Bearer {api_key}"},
                     timeout=SCAN_TIMEOUT_SECONDS,
                 )
-                raw_text = resp_json["candidates"][0]["content"]["parts"][0]["text"]
+                raw_text = resp_json["choices"][0]["message"]["content"]
                 name = raw_text.strip().lower().replace(".", "").replace("'", "")
                 if not name or name == "none":
                     self._set_info("No Pokémon recognized.")
