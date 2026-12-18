@@ -20,31 +20,37 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Set up Android SDK & build-tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platform-tools
+            platforms;android-33
+            build-tools;33.0.2
+
       - name: Install Buildozer dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev
           pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
 
-      - name: Cache Buildozer & Gradle
+      - name: Restore Buildozer & Gradle cache
         uses: actions/cache@v4
         with:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: buildozer-offline-pokedex-v3-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v5-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
-      - name: Prepare Android SDK build-tools
+      - name: Wire preinstalled SDK into Buildozer
         run: |
-          SDK_ROOT="$HOME/.buildozer/android/platform/android-sdk"
-          SDKMANAGER="$SDK_ROOT/tools/bin/sdkmanager"
-          if [ -x "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2" || true
-          fi
+          mkdir -p "$HOME/.buildozer/android/platform"
+          rm -rf "$HOME/.buildozer/android/platform/android-sdk"
+          ln -s "$ANDROID_SDK_ROOT" "$HOME/.buildozer/android/platform/android-sdk"
+          ls -la "$ANDROID_SDK_ROOT/build-tools"
 
       - name: Build Android debug APK
-        run: buildozer android debug
+        run: yes | buildozer -v android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
