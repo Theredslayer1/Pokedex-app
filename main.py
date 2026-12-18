@@ -1,498 +1,297 @@
-import base64
-import io
 import json
 import os
-import ssl
-import threading
-import urllib.error
-import urllib.request
+import random
 
 from kivy.app import App
 from kivy.clock import Clock
-from kivy.core.image import Image as CoreImage
-from kivy.graphics import Color, Line, Rectangle
+from kivy.core.audio import SoundLoader
+from kivy.core.window import Window
+from kivy.graphics import Color, Rectangle
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
-from kivy.uix.image import Image as KivyImage
+from kivy.uix.image import Image
 from kivy.uix.label import Label
-from kivy.uix.scrollview import ScrollView
 from kivy.uix.textinput import TextInput
 
-try:
-    import certifi
-except ImportError:
-    certifi = None
-
-GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_VISION_MODEL = "qwen/qwen3.8-27b"
-DEFAULT_GROQ_API_KEY = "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"
-SCAN_TIMEOUT_SECONDS = 90
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DEX_JSON = os.path.join(BASE_DIR, "offline_pokedex.json")
+SPRITES_DIR = os.path.join(BASE_DIR, "dex_sprites")
+CRIES_DIR = os.path.join(BASE_DIR, "cries")
 
 
-def get_groq_api_key():
-    key = str(DEFAULT_GROQ_API_KEY or "").strip().strip('"').strip("'")
-    return key if key else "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"
+def load_offline_dex():
+    if not os.path.exists(DEX_JSON):
+        return {}
+    with open(DEX_JSON, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data if isinstance(data, dict) else {}
 
 
-def _ssl_context():
-    if certifi is not None:
-        return ssl.create_default_context(cafile=certifi.where())
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    return ctx
+def find_sprite(poke_id):
+    pid = int(poke_id)
+    candidates = [
+        os.path.join(SPRITES_DIR, f"{pid:04d}.png"),
+        os.path.join(SPRITES_DIR, f"{pid:03d}.png"),
+        os.path.join(SPRITES_DIR, f"{pid}.png"),
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    if os.path.isdir(SPRITES_DIR):
+        prefix4 = f"{pid:04d}"
+        prefix = str(pid)
+        for fn in sorted(os.listdir(SPRITES_DIR)):
+            low = fn.lower()
+            if low.endswith(".png") and (low.startswith(prefix4) or low.startswith(f"{prefix}-") or low == f"{prefix}.png"):
+                return os.path.join(SPRITES_DIR, fn)
+    return None
 
 
-def _http_get_json(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "PokedexApp/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+def find_cry(poke_id):
+    pid = int(poke_id)
+    candidates = []
+    for ext in (".ogg", ".wav"):
+        candidates.append(os.path.join(CRIES_DIR, f"{pid:04d}{ext}"))
+        candidates.append(os.path.join(CRIES_DIR, f"{pid:03d}{ext}"))
+        candidates.append(os.path.join(CRIES_DIR, f"{pid}{ext}"))
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    if os.path.isdir(CRIES_DIR):
+        prefix4 = f"{pid:04d}"
+        for fn in sorted(os.listdir(CRIES_DIR)):
+            low = fn.lower()
+            if low.startswith(prefix4) and low.endswith((".ogg", ".wav")):
+                return os.path.join(CRIES_DIR, fn)
+    return None
 
 
-def _http_get_bytes(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "PokedexApp/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
-        return resp.read()
-
-
-def _http_post_json(url, payload, headers=None, timeout=SCAN_TIMEOUT_SECONDS):
-    data = json.dumps(payload).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", "User-Agent": "PokedexApp/1.0"}
-    if headers:
-        req_headers.update(headers)
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers=req_headers,
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        body = ""
-        try:
-            body = e.read().decode("utf-8", errors="replace")
-        except Exception:
-            pass
-        raise RuntimeError(f"HTTP {e.code}: {e.reason} {body[:200]}".strip()) from e
-
-
-def get_capture_path():
-    app = App.get_running_app()
-    base_dir = (
-        app.user_data_dir
-        if app is not None and getattr(app, "user_data_dir", None)
-        else os.path.dirname(os.path.abspath(__file__))
-    )
-    scan_dir = os.path.join(base_dir, "_dex_scan")
-    os.makedirs(scan_dir, exist_ok=True)
-    return os.path.join(scan_dir, "camera_scan.jpg")
-
-
-def get_poke(query):
-    q = str(query).strip().lower()
-    if not q:
-        return None
-    target = int(q) if q.isdigit() else q.replace(" ", "-")
-    d = _http_get_json(f"https://pokeapi.co/api/v2/pokemon/{target}", timeout=15)
-    sp = _http_get_json(d["species"]["url"], timeout=15)
-    cat = next(
-        (g["genus"] for g in sp.get("genera", []) if g["language"]["name"] == "en"),
-        "Unknown Pokémon",
-    )
-    desc = next(
-        (
-            e["flavor_text"]
-            for e in sp.get("flavor_text_entries", [])
-            if e["language"]["name"] == "en"
-        ),
-        "No descriptive data available.",
-    )
-    sprites = d.get("sprites") or {}
-    other = sprites.get("other") or {}
-    sprite = (
-        (other.get("official-artwork") or {}).get("front_default")
-        or sprites.get("front_default")
-    )
-    return {
-        "id": d["id"],
-        "name": d["name"].capitalize(),
-        "cat": cat,
-        "types": " and ".join(t["type"]["name"].capitalize() for t in d["types"]),
-        "h": d["height"] / 10.0,
-        "w": d["weight"] / 10.0,
-        "desc": desc.replace("\n", " ").replace("\f", " "),
-        "sprite": sprite,
-    }
-
-
-class Panel(BoxLayout):
-    def __init__(self, bg, border=None, bw=2, **kw):
-        super().__init__(**kw)
+class PokedexRoot(BoxLayout):
+    def __init__(self, **kwargs):
+        super().__init__(orientation="vertical", padding=12, spacing=10, **kwargs)
         with self.canvas.before:
-            Color(*bg)
-            self._r = Rectangle(pos=self.pos, size=self.size)
-            self._l = None
-            if border:
-                Color(*border)
-                self._l = Line(rectangle=(self.x, self.y, self.width, self.height), width=bw)
-        self.bind(pos=self._upd, size=self._upd)
+            Color(0.68, 0.08, 0.14, 1)
+            self._bg = Rectangle(pos=self.pos, size=self.size)
+        self.bind(pos=self._update_bg, size=self._update_bg)
 
-    def _upd(self, *a):
-        self._r.pos, self._r.size = self.pos, self.size
-        if self._l:
-            self._l.rectangle = (self.x, self.y, self.width, self.height)
-
-
-class DexUI(Panel):
-    def __init__(self, **kw):
-        super().__init__(
-            bg=(0.78, 0.08, 0.14, 1),
-            border=(0.52, 0.04, 0.08, 1),
-            bw=4,
-            orientation="vertical",
-            padding=8,
-            spacing=6,
-            **kw,
+        self.dex = load_offline_dex()
+        self.ids_sorted = sorted(
+            (int(k) for k in self.dex.keys() if str(k).isdigit())
         )
-        self.dex_id = 0
-        self._active_core_img = None
-        self._last_orientation = None
-        self.live_cam = None
+        self.current_idx = 0
+        self._sound = None
+        self._glitch_event = None
+        self._glitch_ticks = 0
 
-        self.top_bar = Panel(
-            bg=(0.52, 0.04, 0.08, 1), size_hint_y=None, height=50, padding=[10, 5], spacing=8
-        )
-        lens = Button(
-            size_hint=(None, None),
-            size=(40, 40),
-            background_normal="",
-            background_color=(0.16, 0.76, 0.98, 1),
-            color=(0.1, 0.1, 0.12, 1),
-            bold=True,
-        )
-        lens.bind(on_press=self.on_toggle_viewfinder)
-        leds = BoxLayout(size_hint_x=None, width=70, spacing=5, padding=[0, 12])
-        for c in ((0.95, 0.15, 0.15, 1), (0.95, 0.78, 0.14, 1), (0.2, 0.85, 0.35, 1)):
-            leds.add_widget(Button(background_normal="", background_color=c, disabled=True))
-        self.top_bar.add_widget(lens)
-        self.top_bar.add_widget(leds)
-        self.top_bar.add_widget(Label(text="POKÉDEX // NATIONAL", bold=True))
-
-        self.body = BoxLayout(orientation="vertical", spacing=6)
-        self.left_pane = BoxLayout(orientation="vertical", spacing=5)
-
-        self.bezel = Panel(
-            bg=(0.12, 0.14, 0.16, 1),
-            padding=4,
-            orientation="vertical",
-            size_hint=(1.0, 1.0),
-        )
-        self.viewfinder_placeholder = Label(
-            text="VIEWFINDER\nTap LIVE CAM or SNAP & SCAN",
-            color=(0.90, 0.96, 0.98, 1),
-            halign="center",
-        )
-        self.bezel.add_widget(self.viewfinder_placeholder)
-        self.left_pane.add_widget(self.bezel)
-
-        srow = BoxLayout(size_hint_y=None, height=40, spacing=6)
-        self.inp = TextInput(
-            hint_text="Name or Dex #",
+        # Search row
+        search_bar = BoxLayout(size_hint_y=None, height=48, spacing=8)
+        self.search_input = TextInput(
+            hint_text="Search ID or name (e.g. 25 or Pikachu)",
             multiline=False,
-            background_color=(1, 1, 1, 1),
-            foreground_color=(0.1, 0.1, 0.12, 1),
         )
-        self.inp.bind(on_text_validate=self.on_search)
-        sbtn = Button(
-            text="SEARCH",
-            size_hint_x=0.28,
-            background_normal="",
-            background_color=(0.12, 0.44, 0.86, 1),
+        self.search_input.bind(on_text_validate=lambda *_: self.search_pokemon())
+        search_btn = Button(text="SEARCH", size_hint_x=0.32)
+        search_btn.bind(on_press=lambda *_: self.search_pokemon())
+        search_bar.add_widget(self.search_input)
+        search_bar.add_widget(search_btn)
+        self.add_widget(search_bar)
+
+        # Sprite viewport
+        sprite_box = BoxLayout(size_hint_y=0.42, padding=8)
+        with sprite_box.canvas.before:
+            Color(0.11, 0.16, 0.13, 1)
+            self._sbg = Rectangle(pos=sprite_box.pos, size=sprite_box.size)
+        sprite_box.bind(
+            pos=lambda w, *_: setattr(self._sbg, "pos", w.pos),
+            size=lambda w, *_: setattr(self._sbg, "size", w.size),
+        )
+        self.sprite_img = Image(allow_stretch=True, keep_ratio=True)
+        sprite_box.add_widget(self.sprite_img)
+        self.add_widget(sprite_box)
+
+        # Info panel
+        info_box = BoxLayout(orientation="vertical", padding=10, spacing=4, size_hint_y=0.40)
+        with info_box.canvas.before:
+            Color(0.16, 0.34, 0.22, 1)
+            self._ibg = Rectangle(pos=info_box.pos, size=info_box.size)
+        info_box.bind(
+            pos=lambda w, *_: setattr(self._ibg, "pos", w.pos),
+            size=lambda w, *_: setattr(self._ibg, "size", w.size),
+        )
+        self.title_lbl = Label(
+            text="OFFLINE POKÉDEX",
             bold=True,
-        )
-        sbtn.bind(on_press=self.on_search)
-        srow.add_widget(self.inp)
-        srow.add_widget(sbtn)
-        self.left_pane.add_widget(srow)
-
-        arow = BoxLayout(size_hint_y=None, height=38, spacing=6)
-        self.cam_toggle_btn = Button(
-            text="LIVE CAM",
-            background_normal="",
-            background_color=(0.16, 0.76, 0.98, 1),
-            color=(0.1, 0.1, 0.12, 1),
-            bold=True,
-        )
-        self.cam_toggle_btn.bind(on_press=self.on_toggle_viewfinder)
-
-        snap_btn = Button(
-            text="SNAP & SCAN",
-            background_normal="",
-            background_color=(0.95, 0.78, 0.14, 1),
-            color=(0.1, 0.1, 0.12, 1),
-            bold=True,
-        )
-        snap_btn.bind(on_press=self.on_snap_and_scan)
-
-        arow.add_widget(self.cam_toggle_btn)
-        arow.add_widget(snap_btn)
-        self.left_pane.add_widget(arow)
-
-        self.scr = Panel(
-            bg=(0.18, 0.42, 0.25, 1),
-            border=(0.1, 0.24, 0.14, 1),
-            bw=3,
-            padding=8,
-            spacing=8,
-            orientation="horizontal",
-        )
-        self.sp_box = Panel(
-            bg=(0.88, 0.96, 0.89, 1), size_hint_x=0.38, padding=4, orientation="vertical"
-        )
-        self.sprite = KivyImage(allow_stretch=True, keep_ratio=True)
-        self.sp_box.add_widget(self.sprite)
-        self.scr.add_widget(self.sp_box)
-
-        sv = ScrollView(size_hint_x=0.62)
-        self.info = Label(
-            text="Ready. Search a Pokémon or tap SNAP & SCAN.",
-            color=(0.9, 0.98, 0.92, 1),
+            font_size="20sp",
+            halign="left",
+            valign="middle",
             size_hint_y=None,
+            height=34,
+        )
+        self.title_lbl.bind(size=lambda l, s: setattr(l, "text_size", s))
+
+        self.meta_lbl = Label(
+            text="",
+            font_size="14sp",
+            halign="left",
+            valign="top",
+            size_hint_y=None,
+            height=46,
+        )
+        self.meta_lbl.bind(size=lambda l, s: setattr(l, "text_size", s))
+
+        self.desc_lbl = Label(
+            text="",
+            font_size="14sp",
             halign="left",
             valign="top",
         )
-        self.info.bind(
-            width=lambda i, v: setattr(i, "text_size", (v, None)),
-            texture_size=lambda i, v: setattr(i, "height", v[1]),
-        )
-        sv.add_widget(self.info)
-        self.scr.add_widget(sv)
+        self.desc_lbl.bind(size=lambda l, s: setattr(l, "text_size", s))
 
-        self.body.add_widget(self.left_pane)
-        self.body.add_widget(self.scr)
+        info_box.add_widget(self.title_lbl)
+        info_box.add_widget(self.meta_lbl)
+        info_box.add_widget(self.desc_lbl)
+        self.add_widget(info_box)
 
-        self.nav = BoxLayout(size_hint_y=None, height=36, spacing=8)
-        pbtn = Button(
-            text="< PREV",
-            background_normal="",
-            background_color=(0.52, 0.04, 0.08, 1),
-            bold=True,
-        )
-        pbtn.bind(on_press=lambda *a: self._step(-1))
-        nbtn = Button(
-            text="NEXT >",
-            background_normal="",
-            background_color=(0.52, 0.04, 0.08, 1),
-            bold=True,
-        )
-        nbtn.bind(on_press=lambda *a: self._step(1))
-        self.nav.add_widget(pbtn)
-        self.nav.add_widget(nbtn)
+        # Controls row
+        nav_bar = BoxLayout(size_hint_y=None, height=52, spacing=8)
+        prev_btn = Button(text="< PREV")
+        prev_btn.bind(on_press=lambda *_: self.step(-1))
+        cry_btn = Button(text="CRY")
+        cry_btn.bind(on_press=lambda *_: self.play_current_cry())
+        next_btn = Button(text="NEXT >")
+        next_btn.bind(on_press=lambda *_: self.step(1))
+        nav_bar.add_widget(prev_btn)
+        nav_bar.add_widget(cry_btn)
+        nav_bar.add_widget(next_btn)
+        self.add_widget(nav_bar)
 
-        self.add_widget(self.top_bar)
-        self.add_widget(self.body)
-        self.add_widget(self.nav)
+        if self.ids_sorted:
+            self.show_pokemon(self.ids_sorted[0], animate=False)
+        else:
+            self.title_lbl.text = "NO ENTRIES FOUND"
+            self.desc_lbl.text = f"Missing or empty: {DEX_JSON}"
 
-        self.bind(size=self._apply_orientation_layout)
-        Clock.schedule_once(lambda dt: self._apply_orientation_layout(), 0)
+    def _update_bg(self, *_):
+        self._bg.pos = self.pos
+        self._bg.size = self.size
 
-    def _sync_camera_to_bezel(self, *args):
-        if self.live_cam is None:
+    def step(self, delta):
+        if not self.ids_sorted:
             return
-        try:
-            self.live_cam.size_hint = (1.0, 1.0)
-            self.live_cam.pos = self.bezel.pos
-            self.live_cam.size = self.bezel.size
-            self.live_cam.canvas.ask_update()
-        except Exception as e:
-            print("[Sync Cam]:", e)
+        self.current_idx = (self.current_idx + delta) % len(self.ids_sorted)
+        self.show_pokemon(self.ids_sorted[self.current_idx], animate=True)
 
-    def _apply_orientation_layout(self, *args):
-        is_landscape = self.width >= self.height
-        mode = "landscape" if is_landscape else "portrait"
-        if mode != self._last_orientation:
-            self._last_orientation = mode
-
-            if is_landscape:
-                self.body.orientation = "horizontal"
-                self.left_pane.size_hint = (0.56, 1.0)
-                self.bezel.size_hint = (1.0, 1.0)
-                self.scr.size_hint = (0.44, 1.0)
-            else:
-                self.body.orientation = "vertical"
-                self.left_pane.size_hint = (1.0, 0.62)
-                self.bezel.size_hint = (1.0, 1.0)
-                self.scr.size_hint = (1.0, 0.38)
-
-        Clock.schedule_once(self._sync_camera_to_bezel, 0.05)
-
-    def on_toggle_viewfinder(self, inst):
-        if self.live_cam is not None:
-            try:
-                self.live_cam.play = False
-                self.bezel.remove_widget(self.live_cam)
-            except Exception as e:
-                print("[Stop Cam]:", e)
-            self.live_cam = None
-            if self.viewfinder_placeholder.parent is None:
-                self.bezel.add_widget(self.viewfinder_placeholder)
-            self.cam_toggle_btn.text = "LIVE CAM"
+    def search_pokemon(self):
+        if not self.ids_sorted:
+            return
+        query = (self.search_input.text or "").strip().lower()
+        if not query:
             return
 
-        try:
-            from kivy.uix.camera import Camera
+        if query.isdigit():
+            target_id = int(query)
+            if target_id in self.ids_sorted:
+                self.current_idx = self.ids_sorted.index(target_id)
+                self.show_pokemon(target_id, animate=True)
+                return
 
-            if self.viewfinder_placeholder.parent is not None:
-                self.bezel.remove_widget(self.viewfinder_placeholder)
-            cam = Camera(index=0, resolution=(640, 480), play=True, size_hint=(1.0, 1.0))
-            self.bezel.add_widget(cam)
-            self.live_cam = cam
-            self.cam_toggle_btn.text = "STOP CAM"
-            Clock.schedule_once(self._sync_camera_to_bezel, 0.05)
-        except Exception as e:
-            print("[Live Cam]:", e)
-            if self.viewfinder_placeholder.parent is None:
-                self.bezel.add_widget(self.viewfinder_placeholder)
-            self.viewfinder_placeholder.text = f"Camera preview error:\n{e}"
+        for idx, pid in enumerate(self.ids_sorted):
+            entry = self.dex.get(str(pid), {})
+            name = str(entry.get("name", "")).lower()
+            if query == name or query in name:
+                self.current_idx = idx
+                self.show_pokemon(pid, animate=True)
+                return
 
-    def _step(self, d):
-        self.inp.text = str(max(1, min(1025, self.dex_id + d)))
-        self.on_search(None)
+        self.meta_lbl.text = f"No match for '{query}'."
 
-    def _set_info(self, txt):
-        Clock.schedule_once(lambda dt: setattr(self.info, "text", txt), 0)
+    def show_pokemon(self, poke_id, animate=True):
+        entry = self.dex.get(str(poke_id), {})
+        name = entry.get("name", f"Pokemon {poke_id}")
+        cat = entry.get("cat", "Pokémon")
+        types = entry.get("types", "Unknown")
+        h = entry.get("h", 0)
+        w = entry.get("w", 0)
+        desc = entry.get("desc", "Offline Pokédex entry.")
 
-    def _apply_texture(self, core_img):
-        self._active_core_img = core_img
-        self.sprite.texture = core_img.texture
-        self.sprite.canvas.ask_update()
+        self.title_lbl.text = f"#{int(poke_id):04d}  {name.upper()}"
+        self.meta_lbl.text = f"{cat}  |  Type: {types}\nHeight: {h} m  |  Weight: {w} kg"
+        self.desc_lbl.text = desc
 
-    def _set_sprite(self, url):
-        if not url:
-            Clock.schedule_once(lambda dt: setattr(self.sprite, "texture", None), 0)
-            return
+        sprite_path = find_sprite(poke_id)
+        if animate:
+            self._run_glitch_sprite(sprite_path)
+        else:
+            self._set_sprite(sprite_path)
 
-        def run():
-            try:
-                raw = _http_get_bytes(url, timeout=15)
-                if raw:
-                    ext = "jpg" if raw.startswith(b"\xff\xd8\xff") else "png"
-                    core_img = CoreImage(io.BytesIO(raw), ext=ext)
-                    Clock.schedule_once(lambda dt: self._apply_texture(core_img), 0)
-            except Exception as e:
-                print("[Sprite]:", e)
+        self.play_current_cry(poke_id=poke_id)
 
-        threading.Thread(target=run, daemon=True).start()
+    def _set_sprite(self, sprite_path):
+        if sprite_path and os.path.exists(sprite_path):
+            self.sprite_img.source = sprite_path
+            self.sprite_img.color = (1, 1, 1, 1)
+            self.sprite_img.reload()
+        else:
+            self.sprite_img.source = ""
+            self.sprite_img.color = (0.3, 0.8, 0.4, 0.4)
 
-    def _show(self, p):
-        if not p:
-            self._set_info("Pokémon not found.")
-            return
-        self.dex_id = p["id"]
-        self._set_info(
-            f"#{p['id']:04d} {p['name'].upper()}\n"
-            f"{p['cat']}\n"
-            f"Type: {p['types']}\n"
-            f"Ht: {p['h']} m | Wt: {p['w']} kg\n\n"
-            f"{p['desc']}"
-        )
-        self._set_sprite(p["sprite"])
+    def _run_glitch_sprite(self, target_path):
+        if self._glitch_event:
+            self._glitch_event.cancel()
+        self._glitch_ticks = 0
 
-    def on_search(self, inst):
-        q = self.inp.text.strip()
-        if not q:
-            return
-        self._set_info(f"Searching for '{q}'...")
-
-        def run():
-            try:
-                self._show(get_poke(q))
-            except Exception as e:
-                print("[Search]:", e)
-                self._set_info(f"Search error: {e}")
-
-        threading.Thread(target=run, daemon=True).start()
-
-    def on_snap_and_scan(self, inst):
-        capture_path = get_capture_path()
-        api_key = get_groq_api_key()
-        if self.live_cam is None:
-            self._set_info("Turn on LIVE CAM first, then tap SNAP & SCAN.")
-            return
-
-        self._set_info(f"Scanning image with Groq (up to {SCAN_TIMEOUT_SECONDS}s)...")
-
-        def run():
-            try:
-                if os.path.exists(capture_path):
-                    os.remove(capture_path)
-                Clock.schedule_once(lambda dt: self.live_cam.export_to_png(capture_path), 0)
-                for _ in range(20):
-                    if os.path.exists(capture_path) and os.path.getsize(capture_path) > 0:
-                        break
-                    threading.Event().wait(0.1)
-
-                if not os.path.exists(capture_path) or os.path.getsize(capture_path) == 0:
-                    self._set_info("Could not capture frame from camera.")
-                    return
-
-                with open(capture_path, "rb") as f:
-                    b64 = base64.b64encode(f.read()).decode("utf-8")
-
-                payload = {
-                    "model": GROQ_VISION_MODEL,
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": [
-                                {
-                                    "type": "text",
-                                    "text": (
-                                        "Identify the Pokémon in this image. Reply ONLY with the "
-                                        "exact lowercase English name (e.g. pikachu, charizard). "
-                                        "If none, reply NONE."
-                                    ),
-                                },
-                                {
-                                    "type": "image_url",
-                                    "image_url": {"url": f"data:image/png;base64,{b64}"},
-                                },
-                            ],
-                        }
-                    ],
+        def _tick(_dt):
+            self._glitch_ticks += 1
+            if self._glitch_ticks < 5:
+                self.sprite_img.pos_hint = {
+                    "x": random.uniform(-0.04, 0.04),
+                    "y": random.uniform(-0.03, 0.03),
                 }
-                resp_json = _http_post_json(
-                    GROQ_API_URL,
-                    payload,
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    timeout=SCAN_TIMEOUT_SECONDS,
+                self.sprite_img.color = (
+                    random.uniform(0.6, 1.0),
+                    random.uniform(0.6, 1.0),
+                    random.uniform(0.6, 1.0),
+                    1,
                 )
-                raw_text = resp_json["choices"][0]["message"]["content"]
-                name = raw_text.strip().lower().replace(".", "").replace("'", "")
-                if not name or name == "none":
-                    self._set_info("No Pokémon recognized.")
-                    return
-                self._show(get_poke(name))
-            except Exception as e:
-                print("[Scan]:", e)
-                self._set_info(f"Scan error: {e}")
-            finally:
-                try:
-                    if os.path.exists(capture_path):
-                        os.remove(capture_path)
-                except OSError:
-                    pass
+                if self._glitch_ticks == 2 and self.ids_sorted:
+                    rand_sprite = find_sprite(random.choice(self.ids_sorted))
+                    if rand_sprite:
+                        self.sprite_img.source = rand_sprite
+            else:
+                self.sprite_img.pos_hint = {"x": 0, "y": 0}
+                self._set_sprite(target_path)
+                if self._glitch_event:
+                    self._glitch_event.cancel()
+                    self._glitch_event = None
 
-        threading.Thread(target=run, daemon=True).start()
+        self._glitch_event = Clock.schedule_interval(_tick, 0.045)
+
+    def play_current_cry(self, poke_id=None):
+        if poke_id is None:
+            if not self.ids_sorted:
+                return
+            poke_id = self.ids_sorted[self.current_idx]
+
+        cry_path = find_cry(poke_id)
+        if not cry_path:
+            return
+
+        if self._sound:
+            self._sound.stop()
+            self._sound.unload()
+            self._sound = None
+
+        sound = SoundLoader.load(cry_path)
+        if sound:
+            self._sound = sound
+            sound.play()
 
 
-class DexApp(App):
+class OfflinePokedexApp(App):
     def build(self):
-        self.title = "Pokédex"
-        return DexUI()
+        Window.clearcolor = (0.68, 0.08, 0.14, 1)
+        return PokedexRoot()
 
 
 if __name__ == "__main__":
-    DexApp().run()
+    OfflinePokedexApp().run()
