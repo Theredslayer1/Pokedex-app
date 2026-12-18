@@ -14,7 +14,10 @@ jobs:
 
       - name: Verify offline assets
         run: |
+          set -euo pipefail
           test -f offline_pokedex.json
+          test -d dex_sprites
+          test -d cries
           ls -la offline_pokedex.json dex_sprites cries | head -n 40
 
       - name: Set up Python
@@ -24,24 +27,31 @@ jobs:
 
       - name: Install Buildozer dependencies
         run: |
+          set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y git zip unzip curl patch lld openjdk-17-jdk autoconf automake libtool libtool-bin libltdl-dev pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev
-          pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer==1.5.0
+          sudo apt-get install -y \
+            git zip unzip curl patch lld openjdk-17-jdk \
+            autoconf automake libtool libtool-bin libltdl-dev \
+            pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev \
+            cmake libffi-dev libssl-dev python3-pip python3-venv
+          python -m pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer==1.5.0
 
       - name: Restore Buildozer & Gradle cache
         uses: actions/cache@v4
         with:
           path: |
-            ~/.buildozer
+            ~/.buildozer/android/platform/android-sdk
+            ~/.buildozer/android/platform/android-ndk-r25b
+            ~/.buildozer/android/packages
             ~/.gradle
-          key: buildozer-offline-pokedex-v15-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v17-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools" "$ANDROID_SDK_ROOT/tools/bin"
           if [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
             curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
@@ -54,12 +64,12 @@ jobs:
           exec "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "$@"
           EOF
           chmod +x "$ANDROID_SDK_ROOT/tools/bin/sdkmanager"
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
             "platforms;android-33" \
             "build-tools;33.0.2"
-          ls -la "$ANDROID_SDK_ROOT/build-tools/33.0.2/aidl"
+          test -e "$ANDROID_SDK_ROOT/build-tools/33.0.2/aidl"
 
       - name: Build Android debug APK
         env:
@@ -71,9 +81,19 @@ jobs:
           ANDROID_NDK_ROOT: /home/runner/.buildozer/android/platform/android-ndk-r25b
           ANDROID_NDK: /home/runner/.buildozer/android/platform/android-ndk-r25b
           ANDROID_NDK_LATEST_HOME: /home/runner/.buildozer/android/platform/android-ndk-r25b
+          PIP_DISABLE_PIP_VERSION_CHECK: "1"
         run: |
+          set -euo pipefail
           set -o pipefail
-          rm -rf .buildozer/android/platform/build-*
+
+          rm -rf .buildozer/android/platform/build-* ~/.cache/pip
+
+          buildozer android update || true
+          P4A_BUILD="/home/runner/.buildozer/android/platform/python-for-android/pythonforandroid/build.py"
+          if [ -f "$P4A_BUILD" ] && grep -q "pip install -U pip" "$P4A_BUILD"; then
+            sed -i 's/pip install -U pip/python -m ensurepip --upgrade || true; pip install --no-cache-dir --upgrade pip setuptools wheel || true/g' "$P4A_BUILD"
+          fi
+
           buildozer -v android debug 2>&1 | tee buildozer.log
 
       - name: Upload APK artifact
