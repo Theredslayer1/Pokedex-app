@@ -34,7 +34,7 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: buildozer-offline-pokedex-v12-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v10-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
@@ -74,24 +74,17 @@ jobs:
           set -o pipefail
           buildozer -v android debug 2>&1 | tee buildozer.log
 
+      - name: Upload APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-pokedex-apk
+          path: bin/*.apk
+          if-no-files-found: error
+
       - name: Upload buildozer log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: buildozer-log
           path: buildozer.log
-
-      - name: Verify and collect APK output
-        run: |
-          mkdir -p bin
-          ls -la bin/
-          find . -maxdepth 7 \( -path './.buildozer/android/platform/build-*/dists/*/build/outputs/*' -o -path './bin/*' \) \( -name '*.apk' -o -name '*.aab' \) -exec cp -f {} bin/ \; 2>/dev/null || true
-          grep -iE "BUILD SUCCESSFUL|apk|aab|error|failed|exception|no space" buildozer.log | tail -n 40 || true
-          ls -lh bin/*.apk
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: offline-pokedex-apk
-          path: bin/*.apk
-          if-no-files-found: error
