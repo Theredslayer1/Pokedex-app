@@ -1,73 +1,44 @@
-name: Build Android APK
+name: Build Offline Pokedex APK
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main ]
-  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify offline assets
+        run: ls -la offline_pokedex.json dex_sprites cries | head -n 40
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Install system dependencies for Buildozer
+      - name: Install Buildozer dependencies
         run: |
-          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*prod* 2>/dev/null || true
           sudo apt-get update
-          sudo apt-get install -y \
-            git zip unzip autoconf automake libtool libltdl-dev patch pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev python3-dev \
-            cmake libffi-dev libssl-dev libstdc++6 clang lld
+          sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev
+          pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer
 
-      - name: Install Buildozer and Cython
-        run: |
-          python -m pip install --upgrade pip wheel setuptools
-          python -m pip install cython==0.29.36 buildozer==1.5.0
-
-      - name: Cache Buildozer and Android SDK/NDK
+      - name: Cache Buildozer & Gradle
         uses: actions/cache@v4
         with:
           path: |
             ~/.buildozer
-            .buildozer
-          key: buildozer-clean-v2-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+            ~/.gradle
+          key: buildozer-offline-pokedex-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
-      - name: Prepare Android SDK and sdkmanager path
-        run: |
-          SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
-          mkdir -p "$SDK_DIR/cmdline-tools"
-          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
-          unzip -q /tmp/cmdline-tools.zip -d "$SDK_DIR/cmdline-tools"
-          rm -rf "$SDK_DIR/cmdline-tools/latest"
-          mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
-          rm -rf "$SDK_DIR/tools"
-          mkdir -p "$SDK_DIR/tools"
-          ln -s "$SDK_DIR/cmdline-tools/latest/bin" "$SDK_DIR/tools/bin"
-          ln -s "$SDK_DIR/cmdline-tools/latest/lib" "$SDK_DIR/tools/lib"
-          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses
-          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
-
-      - name: Build APK with Buildozer
-        run: |
-          rm -rf .buildozer/android/platform/build-*
-          buildozer android debug
+      - name: Build Android debug APK
+        run: buildozer android debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pokedex-debug-apk
+          name: offline-pokedex-apk
           path: bin/*.apk
