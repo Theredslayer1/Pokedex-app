@@ -34,7 +34,7 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: buildozer-offline-pokedex-v11-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v12-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
@@ -69,9 +69,17 @@ jobs:
           ANDROID_NDK_HOME: /home/runner/.buildozer/android/platform/android-ndk-r25b
           ANDROID_NDK_ROOT: /home/runner/.buildozer/android/platform/android-ndk-r25b
           ANDROID_NDK: /home/runner/.buildozer/android/platform/android-ndk-r25b
+          ANDROID_NDK_LATEST_HOME: /home/runner/.buildozer/android/platform/android-ndk-r25b
         run: |
           set -o pipefail
           buildozer -v android debug 2>&1 | tee buildozer.log
+
+      - name: Upload buildozer log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildozer-log
+          path: buildozer.log
 
       - name: Verify and collect APK output
         run: |
@@ -87,10 +95,3 @@ jobs:
           name: offline-pokedex-apk
           path: bin/*.apk
           if-no-files-found: error
-
-      - name: Upload buildozer log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: buildozer-log
-          path: buildozer.log
