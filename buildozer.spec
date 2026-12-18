@@ -1,20 +1,23 @@
 [app]
-title = Pokédex
-package.name = pokedex
-package.domain = org.aineliwe.pokedex
-icon.filename = %(source.dir)s/pokedex.png
+title = Offline Pokedex
+package.name = offlinepokedex
+package.domain = org.example
+
 source.dir = .
-source.include_exts = py,png,jpg,jpeg,kv,atlas,json,mp3,wav,ogg
-source.include_patterns = **/*.png,**/*.jpg,**/*.kv,**/*.atlas,**/*.json
+source.include_exts = py,png,jpg,kv,atlas,json,ogg,wav
+source.include_patterns = offline_pokedex.json,dex_sprites/*,cries/*
+
 version = 0.1
-requirements = python3,kivy,openssl
-orientation = portrait,landscape
+requirements = python3,kivy
+orientation = portrait
 fullscreen = 0
-android.permissions = INTERNET,CAMERA,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE
+
+android.permissions =
 android.api = 33
 android.minapi = 21
 android.ndk = 25b
-android.build_tools = 33.0.2
 android.accept_sdk_license = True
-android.archs = arm64-v8a
+
+[buildozer]
 log_level = 2
+warn_on_root = 1
