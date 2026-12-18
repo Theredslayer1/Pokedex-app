@@ -25,7 +25,7 @@ jobs:
       - name: Install Buildozer dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y git zip unzip curl openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev
+          sudo apt-get install -y git zip unzip curl patch lld openjdk-17-jdk autoconf automake libtool libtool-bin libltdl-dev pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev cmake libffi-dev libssl-dev
           pip install --upgrade pip wheel setuptools cython==0.29.36 buildozer==1.5.0
 
       - name: Restore Buildozer & Gradle cache
@@ -34,7 +34,7 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: buildozer-offline-pokedex-v10-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v14-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
@@ -64,6 +64,7 @@ jobs:
       - name: Build Android debug APK
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+          ACLOCAL_PATH: /usr/share/aclocal
           ANDROID_SDK_ROOT: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
           ANDROID_NDK_HOME: /home/runner/.buildozer/android/platform/android-ndk-r25b
@@ -72,6 +73,7 @@ jobs:
           ANDROID_NDK_LATEST_HOME: /home/runner/.buildozer/android/platform/android-ndk-r25b
         run: |
           set -o pipefail
+          rm -rf .buildozer/android/platform/build-*
           buildozer -v android debug 2>&1 | tee buildozer.log
 
       - name: Upload APK artifact
