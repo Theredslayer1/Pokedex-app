@@ -32,7 +32,7 @@ jobs:
           path: |
             ~/.buildozer
             ~/.gradle
-          key: buildozer-offline-pokedex-v7-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v8-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
@@ -40,14 +40,23 @@ jobs:
           ANDROID_HOME: /home/runner/.buildozer/android/platform/android-sdk
         run: |
           set -e
-          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools" "$ANDROID_SDK_ROOT/tools/bin"
           if [ ! -x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
             curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdtools.zip
             unzip -q -o /tmp/cmdtools.zip -d /tmp/cmdtools
             mv /tmp/cmdtools/cmdline-tools "$ANDROID_SDK_ROOT/cmdline-tools/latest"
           fi
+          cat <<'EOF' > "$ANDROID_SDK_ROOT/tools/bin/sdkmanager"
+          #!/usr/bin/env bash
+          SDK_ROOT="/home/runner/.buildozer/android/platform/android-sdk"
+          exec "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "$@"
+          EOF
+          chmod +x "$ANDROID_SDK_ROOT/tools/bin/sdkmanager"
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" "platform-tools" "platforms;android-33" "build-tools;33.0.2"
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-33" \
+            "build-tools;33.0.2"
           ls -la "$ANDROID_SDK_ROOT/build-tools/33.0.2/aidl"
 
       - name: Build Android debug APK
