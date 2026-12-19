@@ -46,7 +46,7 @@ jobs:
             ~/.buildozer/android/platform/android-ndk-r25b
             ~/.buildozer/android/packages
             ~/.gradle
-          key: buildozer-offline-pokedex-v23-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v24-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
@@ -99,12 +99,17 @@ jobs:
               glob.glob(".buildozer/**/pythonforandroid/build.py", recursive=True) +
               glob.glob("/home/runner/.buildozer/**/pythonforandroid/build.py", recursive=True)
           ))
+          replacement = (
+              "rm -rf venv/lib/python*/site-packages/pip* || true; "
+              "python -m ensurepip --upgrade || true; "
+              "python -m pip install --no-cache-dir --force-reinstall pip==24.3.1 setuptools wheel"
+          )
           for path in paths:
               with open(path, "r", encoding="utf-8") as f:
                   src = f.read()
               new_src, n = re.subn(
-                  r"pip install (?:-U|--upgrade) pip",
-                  "python -m ensurepip --upgrade || true; python -m pip install --no-cache-dir --upgrade pip",
+                  r"python -m ensurepip --upgrade \|\| true; python -m pip install --no-cache-dir --upgrade pip|pip install (?:-U|--upgrade) pip",
+                  replacement,
                   src,
               )
               print(f"Patched {path}: {n} replacement(s)")
