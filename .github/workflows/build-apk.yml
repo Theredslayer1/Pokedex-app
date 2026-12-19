@@ -73,8 +73,8 @@ jobs:
           exec "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "$@"
           EOF
           chmod +x "$ANDROID_SDK_ROOT/tools/bin/sdkmanager"
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
             "platforms;android-33" \
             "build-tools;33.0.2"
@@ -98,10 +98,13 @@ jobs:
           rm -rf .buildozer/android/platform/build-* ~/.cache/pip
 
           buildozer android update || true
-          P4A_BUILD="/home/runner/.buildozer/android/platform/python-for-android/pythonforandroid/build.py"
-          if [ -f "$P4A_BUILD" ] && grep -q "pip install -U pip" "$P4A_BUILD"; then
-            sed -i 's/pip install -U pip/python -m ensurepip --upgrade || true; pip install --no-cache-dir --upgrade pip setuptools wheel || true/g' "$P4A_BUILD"
-          fi
+          for P4A_BUILD in \
+            .buildozer/android/platform/python-for-android/pythonforandroid/build.py \
+            /home/runner/.buildozer/android/platform/python-for-android/pythonforandroid/build.py; do
+            if [ -f "$P4A_BUILD" ]; then
+              sed -i -E 's/pip install (-U|--upgrade) pip/python -m ensurepip --upgrade || true; python -m pip install --no-cache-dir --force-reinstall pip==24.3.1 || true/g' "$P4A_BUILD"
+            fi
+          done
 
           buildozer -v android debug 2>&1 | tee buildozer.log
 
