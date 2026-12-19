@@ -8,9 +8,10 @@ source.include_exts = py,png,jpg,kv,atlas,json,ogg,wav,mp3,m4a
 source.include_patterns = offline_pokedex.json,pokedex.png,dex_sprites/*,Cries/*
 
 version = 0.1
-requirements = python3,kivy,pyjnius
+requirements = python3,kivy,pyjnius,pillow
 orientation = portrait,landscape 
 fullscreen = 0
+Android.permissions = CAMERA
 
 android.permissions =
 android.api = 33
