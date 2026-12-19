@@ -16,10 +16,14 @@ jobs:
         run: |
           set -euo pipefail
           ls -la
-          for p in offline_pokedex.json dex_sprites cries assets; do
+          for p in offline_pokedex.json dex_sprites Cries pokedex.png; do
             if [ -e "$p" ]; then
               echo "Found: $p"
-              ls -la "$p" | head -n 20
+              if [ -d "$p" ]; then
+                find "$p" -maxdepth 1 | head -n 20 || true
+              else
+                ls -la "$p"
+              fi
             else
               echo "Missing at root (check buildozer.spec include_patterns): $p"
             fi
@@ -49,7 +53,7 @@ jobs:
             ~/.buildozer/android/platform/android-ndk-r25b
             ~/.buildozer/android/packages
             ~/.gradle
-          key: buildozer-offline-pokedex-v18-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v19-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
