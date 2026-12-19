@@ -4,12 +4,12 @@ package.name = offlinepokedex
 package.domain = org.example
 
 source.dir = .
-source.include_exts = py,png,jpg,kv,atlas,json,ogg,wav
-source.include_patterns = offline_pokedex.json,dex_sprites/*,cries/*
+source.include_exts = py,png,jpg,kv,atlas,json,ogg,wav,mp3,m4a
+source.include_patterns = offline_pokedex.json,pokedex.png,dex_sprites/*,Cries/*
 
 version = 0.1
-requirements = python3,kivy
-orientation = portrait
+requirements = python3,kivy,pyjnius
+orientation = all
 fullscreen = 0
 
 android.permissions =
