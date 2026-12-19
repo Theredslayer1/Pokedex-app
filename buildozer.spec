@@ -11,7 +11,7 @@ version = 0.1
 requirements = python3,kivy,pyjnius,pillow
 orientation = portrait,landscape 
 fullscreen = 0
-Android.permissions = CAMERA
+android.permissions = CAMERA
 
 android.permissions =
 android.api = 33
