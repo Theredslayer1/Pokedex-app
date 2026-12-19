@@ -9,7 +9,7 @@ source.include_patterns = offline_pokedex.json,pokedex.png,dex_sprites/*,Cries/*
 
 version = 0.1
 requirements = python3,kivy,pyjnius
-orientation = portait,landscape 
+orientation = portrait,landscape 
 fullscreen = 0
 
 android.permissions =
