@@ -46,7 +46,7 @@ jobs:
             ~/.buildozer/android/platform/android-ndk-r25b
             ~/.buildozer/android/packages
             ~/.gradle
-          key: buildozer-offline-pokedex-v22-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v23-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
@@ -93,32 +93,31 @@ jobs:
           rm -rf .buildozer/android/platform/build-* ~/.cache/pip
           buildozer android update || true
 
-          curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py || true
+          python -c '
+          import glob, re
+          paths = sorted(set(
+              glob.glob(".buildozer/**/pythonforandroid/build.py", recursive=True) +
+              glob.glob("/home/runner/.buildozer/**/pythonforandroid/build.py", recursive=True)
+          ))
+          for path in paths:
+              with open(path, "r", encoding="utf-8") as f:
+                  src = f.read()
+              new_src, n = re.subn(
+                  r"pip install (?:-U|--upgrade) pip",
+                  "python -m ensurepip --upgrade || true; python -m pip install --no-cache-dir --upgrade pip",
+                  src,
+              )
+              print(f"Patched {path}: {n} replacement(s)")
+              if n:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(new_src)
+          '
 
-          find .buildozer "$HOME/.buildozer" -path "*/pythonforandroid/build.py" 2>/dev/null | sort -u | while read -r P4A_BUILD; do
-            echo "Patching $P4A_BUILD"
-            sed -i -E 's/pip install (-U|--upgrade) pip/python -m ensurepip --upgrade --default-pip || python \/tmp\/get-pip.py --break-system-packages || true/g' "$P4A_BUILD"
-          done
-
-          (
-            sleep 5
-            while true; do
-              for VENV_PY in .buildozer/android/platform/build-*/build/venv/bin/python; do
-                if [ -x "$VENV_PY" ] && [ ! -f "${VENV_PY}.pip_fixed" ]; then
-                  "$VENV_PY" -m ensurepip --upgrade --default-pip >/dev/null 2>&1 || true
-                  if [ -f /tmp/get-pip.py ]; then
-                    "$VENV_PY" /tmp/get-pip.py --no-cache-dir >/dev/null 2>&1 || true
-                  fi
-                  touch "${VENV_PY}.pip_fixed" || true
-                fi
-              done
-              sleep 2
-            done
-          ) &
-          WATCHER_PID=$!
-          trap 'kill "$WATCHER_PID" 2>/dev/null || true' EXIT
-
-          buildozer -v android debug 2>&1 | tee buildozer.log
+          buildozer -v android debug 2>&1 | tee buildozer.log || {
+            echo "=== Matching pip lines in p4a ==="
+            grep -rn "pip install" .buildozer/android/platform/python-for-android/pythonforandroid/ 2>/dev/null || true
+            exit 1
+          }
 
       - name: Upload APK artifact
         if: success()
