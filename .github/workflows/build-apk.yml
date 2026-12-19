@@ -15,19 +15,12 @@ jobs:
       - name: Verify offline assets
         run: |
           set -euo pipefail
-          ls -la
-          for p in offline_pokedex.json dex_sprites Cries pokedex.png; do
-            if [ -e "$p" ]; then
-              echo "Found: $p"
-              if [ -d "$p" ]; then
-                find "$p" -maxdepth 1 | head -n 20 || true
-              else
-                ls -la "$p"
-              fi
-            else
-              echo "Missing at root (check buildozer.spec include_patterns): $p"
-            fi
-          done
+          test -f main.py
+          test -f buildozer.spec
+          test -f offline_pokedex.json
+          test -d dex_sprites
+          test -d Cries
+          ls -la main.py buildozer.spec offline_pokedex.json pokedex.png 2>/dev/null || true
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -53,7 +46,7 @@ jobs:
             ~/.buildozer/android/platform/android-ndk-r25b
             ~/.buildozer/android/packages
             ~/.gradle
-          key: buildozer-offline-pokedex-v20-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v21-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
@@ -98,33 +91,6 @@ jobs:
           set -o pipefail
 
           rm -rf .buildozer/android/platform/build-* ~/.cache/pip
-
-          buildozer android update || true
-          curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py || true
-
-          find .buildozer "$HOME/.buildozer" -path "*/pythonforandroid/build.py" 2>/dev/null | sort -u | while read -r P4A_BUILD; do
-            echo "Patching $P4A_BUILD"
-            sed -i -E 's/pip install (-U|--upgrade) pip/python -m ensurepip --upgrade --default-pip || python \/tmp\/get-pip.py --break-system-packages || true/g' "$P4A_BUILD"
-          done
-
-          (
-            sleep 5
-            while true; do
-              for VENV_PY in .buildozer/android/platform/build-*/build/venv/bin/python; do
-                if [ -x "$VENV_PY" ] && [ ! -f "${VENV_PY}.pip_fixed" ]; then
-                  "$VENV_PY" -m ensurepip --upgrade --default-pip >/dev/null 2>&1 || true
-                  if [ -f /tmp/get-pip.py ]; then
-                    "$VENV_PY" /tmp/get-pip.py --no-cache-dir >/dev/null 2>&1 || true
-                  fi
-                  touch "${VENV_PY}.pip_fixed" || true
-                fi
-              done
-              sleep 2
-            done
-          ) &
-          WATCHER_PID=$!
-          trap 'kill "$WATCHER_PID" 2>/dev/null || true' EXIT
-
           buildozer -v android debug 2>&1 | tee buildozer.log
 
       - name: Upload APK artifact
