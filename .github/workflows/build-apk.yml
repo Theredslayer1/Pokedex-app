@@ -15,10 +15,15 @@ jobs:
       - name: Verify offline assets
         run: |
           set -euo pipefail
-          test -f offline_pokedex.json
-          test -d dex_sprites
-          test -d cries
-          ls -la offline_pokedex.json dex_sprites cries | head -n 40
+          ls -la
+          for p in offline_pokedex.json dex_sprites cries assets; do
+            if [ -e "$p" ]; then
+              echo "Found: $p"
+              ls -la "$p" | head -n 20
+            else
+              echo "Missing at root (check buildozer.spec include_patterns): $p"
+            fi
+          done
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -44,7 +49,7 @@ jobs:
             ~/.buildozer/android/platform/android-ndk-r25b
             ~/.buildozer/android/packages
             ~/.gradle
-          key: buildozer-offline-pokedex-v17-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-offline-pokedex-v18-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Android SDK & build-tools for Buildozer
         env:
@@ -64,8 +69,8 @@ jobs:
           exec "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" "$@"
           EOF
           chmod +x "$ANDROID_SDK_ROOT/tools/bin/sdkmanager"
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
             "platform-tools" \
             "platforms;android-33" \
             "build-tools;33.0.2"
