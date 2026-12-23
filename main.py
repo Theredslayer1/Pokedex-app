@@ -3,6 +3,7 @@ import os
 import random
 import tempfile
 import threading
+import traceback
 
 from kivy.app import App
 from kivy.clock import Clock
@@ -45,9 +46,12 @@ CRIES_DIR = resolve_cries_dir()
 def load_offline_dex():
     if not os.path.exists(DEX_JSON):
         return {}
-    with open(DEX_JSON, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    return data if isinstance(data, dict) else {}
+    try:
+        with open(DEX_JSON, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
 def find_sprite(poke_id):
@@ -63,7 +67,11 @@ def find_sprite(poke_id):
     if os.path.isdir(SPRITES_DIR):
         prefix4 = f"{pid:04d}"
         prefix = str(pid)
-        for fn in sorted(os.listdir(SPRITES_DIR)):
+        try:
+            entries = sorted(os.listdir(SPRITES_DIR))
+        except Exception:
+            entries = []
+        for fn in entries:
             low = fn.lower()
             if low.endswith(".png") and (
                 low.startswith(prefix4)
@@ -88,7 +96,11 @@ def find_cry(poke_id):
         prefix4 = f"{pid:04d}"
         prefix3 = f"{pid:03d}"
         prefix = str(pid)
-        for fn in sorted(os.listdir(CRIES_DIR)):
+        try:
+            entries = sorted(os.listdir(CRIES_DIR))
+        except Exception:
+            entries = []
+        for fn in entries:
             low = fn.lower()
             if low.endswith((".ogg", ".wav", ".mp3", ".m4a")) and (
                 low.startswith(prefix4)
@@ -113,6 +125,8 @@ def _dhash(gray_img, hash_size=8):
 
 def _trim_outer_background(img):
     """Remove flat border padding around a sprite or reticle crop when possible."""
+    if ImageOps is None:
+        return img
     w, h = img.size
     if w < 12 or h < 12:
         return img
@@ -141,7 +155,7 @@ def _trim_outer_background(img):
 
 def _extract_signature(path, is_camera_capture=False):
     """Color + dHash shape + 3-band contrast signature for offline matching."""
-    if PILImage is None or not path or not os.path.exists(path):
+    if PILImage is None or ImageOps is None or not path or not os.path.exists(path):
         return None
     try:
         with PILImage.open(path) as im:
@@ -153,7 +167,6 @@ def _extract_signature(path, is_camera_capture=False):
 
             w, h = im.size
             if is_camera_capture and w > 0 and h > 0:
-                # Kivy camera textures often save upside-down relative to screen
                 im = im.transpose(PILImage.FLIP_TOP_BOTTOM)
                 side = max(1, int(min(w, h) * 0.62))
                 left = (w - side) // 2
@@ -162,7 +175,6 @@ def _extract_signature(path, is_camera_capture=False):
 
             im = _trim_outer_background(im)
 
-            # 1. Foreground HSV color histogram (ignores near-black/washed-out backgrounds)
             hsv = im.resize((48, 48)).convert("HSV")
             hist = [0.0] * 24
             for h_val, s_val, v_val in hsv.getdata():
@@ -174,11 +186,9 @@ def _extract_signature(path, is_camera_capture=False):
             total = sum(hist) or 1.0
             hist = [x / total for x in hist]
 
-            # 2. Normalized grayscale + dHash (shape/eyes/mouth structure)
             gray = ImageOps.autocontrast(ImageOps.grayscale(im)).resize((36, 36))
             dhash = _dhash(gray, hash_size=8)
 
-            # 3. 3 horizontal bands (head/eyes, mid/mouth, lower body)
             px = gray.load()
             bands = []
             for b in range(3):
@@ -285,6 +295,7 @@ class AnimePokedexRoot(BoxLayout):
         self._scan_event = None
         self._scan_progress = 0.0
         self._freeze_timer = None
+        self._cache_started = False
 
         self._camera = None
         self._frozen_image = None
@@ -294,7 +305,6 @@ class AnimePokedexRoot(BoxLayout):
         self._sprite_sig_cache = {}
         self._cache_lock = threading.Lock()
 
-        # Outer anime Pokédex red shell
         with self.canvas.before:
             Color(0.78, 0.07, 0.14, 1)
             self._bg = Rectangle(pos=self.pos, size=self.size)
@@ -304,7 +314,6 @@ class AnimePokedexRoot(BoxLayout):
             )
         self.bind(pos=self._update_shell, size=self._update_shell)
 
-        # Top anime header
         header = BoxLayout(size_hint_y=None, height=62, spacing=10, padding=(6, 4))
         lens_wrap = FloatLayout(size_hint_x=None, width=64)
         with lens_wrap.canvas:
@@ -349,7 +358,6 @@ class AnimePokedexRoot(BoxLayout):
         header.add_widget(self.header_status)
         self.add_widget(header)
 
-        # Search + SCAN row
         search_bar = BoxLayout(size_hint_y=None, height=46, spacing=8)
         self.search_input = TextInput(
             hint_text="Search ID or name (e.g. 25 or Pikachu)",
@@ -386,11 +394,9 @@ class AnimePokedexRoot(BoxLayout):
         search_bar.add_widget(scan_btn)
         self.add_widget(search_bar)
 
-        # Responsive main viewport
         self.content_area = BoxLayout(orientation="vertical", spacing=8, size_hint_y=1)
         self.add_widget(self.content_area)
 
-        # Bezel + CRT / Camera screen
         self.screen_bezel = BoxLayout(padding=10, size_hint=(1, 0.54))
         with self.screen_bezel.canvas.before:
             Color(0.88, 0.89, 0.90, 1)
@@ -427,7 +433,6 @@ class AnimePokedexRoot(BoxLayout):
         self.sprite_screen.add_widget(self.scanline_overlay)
         self.screen_bezel.add_widget(self.sprite_screen)
 
-        # Retro green LCD data panel
         self.info_box = BoxLayout(
             orientation="vertical", padding=10, spacing=4, size_hint=(1, 0.46)
         )
@@ -485,7 +490,6 @@ class AnimePokedexRoot(BoxLayout):
         self.content_area.add_widget(self.screen_bezel)
         self.content_area.add_widget(self.info_box)
 
-        # Bottom controls
         nav_bar = BoxLayout(size_hint_y=None, height=54, spacing=8)
         prev_btn = Button(
             text="< PREV",
@@ -525,7 +529,13 @@ class AnimePokedexRoot(BoxLayout):
         if not self.ids_sorted:
             self.desc_lbl.text = f"Missing or empty: {DEX_JSON}"
         else:
-            threading.Thread(target=self._precompute_sprite_cache, daemon=True).start()
+            Clock.schedule_once(lambda *_: self._start_cache_thread(), 1.2)
+
+    def _start_cache_thread(self):
+        if self._cache_started or PILImage is None:
+            return
+        self._cache_started = True
+        threading.Thread(target=self._precompute_sprite_cache, daemon=True).start()
 
     def _precompute_sprite_cache(self):
         if PILImage is None:
@@ -638,4 +648,399 @@ class AnimePokedexRoot(BoxLayout):
 
     def exit_scan_mode(self):
         self._scan_mode = False
-        self._s
+        self._scanning_in_progress = False
+        self._clear_scan_widgets()
+        self.sprite_img.opacity = 1.0
+
+    def start_camera_scan(self):
+        if self._scanning_in_progress:
+            return
+        if self._glitch_event:
+            self._glitch_event.cancel()
+            self._glitch_event = None
+
+        self._scan_mode = True
+        self._scanning_in_progress = True
+        self.scanline_overlay.show_reticle = True
+        self.sprite_img.opacity = 0.0
+        self.title_lbl.text = "SCANNING..."
+        self.meta_lbl.text = "Put Pokémon inside the green box"
+        self.desc_lbl.text = "Warming up camera sensor..."
+        self._request_camera_permission_and_open()
+
+    def _open_camera_widget(self):
+        if not self._scan_mode:
+            return
+        self._clear_scan_widgets()
+        self.scanline_overlay.show_reticle = True
+
+        try:
+            cam = Camera(
+                index=0,
+                play=True,
+                size_hint=(1, 1),
+                pos_hint={"x": 0, "y": 0},
+            )
+            cam.allow_stretch = True
+            cam.keep_ratio = False
+            self._camera = cam
+            idx = self.sprite_screen.children.index(self.scanline_overlay)
+            self.sprite_screen.add_widget(cam, index=idx + 1)
+        except Exception as e:
+            self._scanning_in_progress = False
+            self._scan_mode = False
+            self.scanline_overlay.show_reticle = False
+            self.sprite_img.opacity = 1.0
+            self.title_lbl.text = "CAMERA ERROR"
+            self.desc_lbl.text = f"Unable to open camera: {e}"
+            return
+
+        Clock.schedule_once(lambda *_: self._begin_scanline_sweep(), 0.85)
+
+    def _begin_scanline_sweep(self):
+        if not self._scan_mode or self._camera is None:
+            return
+        self._scan_progress = 0.0
+        self.desc_lbl.text = "Scanning color, shape & features..."
+
+        def _tick(dt):
+            if not self._scan_mode or self._camera is None:
+                return False
+            self._scan_progress += dt / 1.25
+            y_norm = max(0.0, min(1.0, 1.0 - self._scan_progress))
+            self.scanline_overlay.redraw(intensity=0.18, scan_y_norm=y_norm)
+            if self._scan_progress >= 1.0:
+                self._scan_event = None
+                self._capture_and_freeze_frame()
+                return False
+            return True
+
+        self._scan_event = Clock.schedule_interval(_tick, 0.035)
+
+    def _capture_and_freeze_frame(self):
+        if self._camera is None:
+            return
+
+        tmp_path = os.path.join(tempfile.gettempdir(), "pokedex_scan_freeze.png")
+        texture = self._camera.texture
+        captured = False
+
+        try:
+            self._camera.play = False
+        except Exception:
+            pass
+
+        if texture is not None:
+            try:
+                core_img = CoreImage(texture)
+                core_img.save(tmp_path)
+                captured = os.path.exists(tmp_path)
+            except Exception:
+                captured = False
+
+        if not captured:
+            try:
+                self._camera.export_to_png(tmp_path)
+                captured = os.path.exists(tmp_path)
+            except Exception:
+                captured = False
+
+        if self._camera.parent:
+            self.sprite_screen.remove_widget(self._camera)
+        self._camera = None
+
+        if captured:
+            self._last_capture_path = tmp_path
+            try:
+                frozen = Image(
+                    source=tmp_path,
+                    allow_stretch=True,
+                    keep_ratio=True,
+                    size_hint=(1, 1),
+                    pos_hint={"x": 0, "y": 0},
+                )
+                frozen.reload()
+                self._frozen_image = frozen
+                idx = self.sprite_screen.children.index(self.scanline_overlay)
+                self.sprite_screen.add_widget(frozen, index=idx + 1)
+            except Exception:
+                pass
+
+        self.scanline_overlay.redraw(intensity=0.12, scan_y_norm=None)
+        self.desc_lbl.text = "Frame locked. Matching Pokémon..."
+
+        threading.Thread(
+            target=self._match_worker,
+            args=(tmp_path if captured else None,),
+            daemon=True,
+        ).start()
+
+    def _match_worker(self, captured_path):
+        if not self.ids_sorted:
+            Clock.schedule_once(lambda *_: self._finish_scan_match(None), 0)
+            return
+
+        if not captured_path or PILImage is None:
+            Clock.schedule_once(
+                lambda *_: self._finish_scan_match(self.ids_sorted[0]), 0
+            )
+            return
+
+        query_sig = _extract_signature(captured_path, is_camera_capture=True)
+        if query_sig is None:
+            Clock.schedule_once(
+                lambda *_: self._finish_scan_match(self.ids_sorted[0]), 0
+            )
+            return
+
+        scored = []
+        for pid in self.ids_sorted:
+            with self._cache_lock:
+                cand_sig = self._sprite_sig_cache.get(pid)
+            if cand_sig is None:
+                sp = find_sprite(pid)
+                cand_sig = _extract_signature(sp, is_camera_capture=False)
+                if cand_sig is not None:
+                    with self._cache_lock:
+                        self._sprite_sig_cache[pid] = cand_sig
+            if cand_sig is None:
+                continue
+
+            hist_d = _vec_dist(query_sig["hist"], cand_sig["hist"]) * 5.2
+            hash_d = _vec_dist(query_sig["dhash"], cand_sig["dhash"]) * 2.2
+            band_d = _vec_dist(query_sig["bands"], cand_sig["bands"]) * 1.4
+            ratio_d = abs(query_sig["ratio"] - cand_sig["ratio"]) * 0.45
+            scored.append((hist_d + hash_d + band_d + ratio_d, pid))
+
+        if not scored:
+            Clock.schedule_once(
+                lambda *_: self._finish_scan_match(self.ids_sorted[0]), 0
+            )
+            return
+
+        scored.sort(key=lambda item: item[0])
+        best_score, best_pid = scored[0]
+        runners = [f"#{pid:04d}" for _, pid in scored[1:3]]
+        conf = max(5, min(99, int(100 - best_score * 20)))
+        note = f"~{conf}% match" + (f" | Next: {', '.join(runners)}" if runners else "")
+        Clock.schedule_once(
+            lambda *_: self._finish_scan_match(best_pid, note=note), 0
+        )
+
+    def _finish_scan_match(self, matched_pid, note=""):
+        def _reveal(*_):
+            self._clear_scan_widgets()
+            self._scan_mode = False
+            self._scanning_in_progress = False
+            self.sprite_img.opacity = 1.0
+
+            if matched_pid is not None:
+                self.current_idx = self.ids_sorted.index(matched_pid)
+                self.current_pid = int(matched_pid)
+                entry = self.dex.get(str(matched_pid), {})
+                name = entry.get("name", f"Pokemon {matched_pid}")
+                cat = entry.get("cat", "Pokémon")
+                types = entry.get("types", "Unknown")
+                h = entry.get("h", 0)
+                w = entry.get("w", 0)
+                desc = entry.get("desc", "Offline Pokédex entry.")
+
+                self.title_lbl.text = f"#{int(matched_pid):04d}  {name.upper()}"
+                extra = f"\n{note}" if note else ""
+                self.meta_lbl.text = f"{cat}  |  Type: {types}{extra}"
+                self.desc_lbl.text = desc
+                self._set_sprite(find_sprite(matched_pid))
+                Clock.schedule_once(
+                    lambda *_: self.play_current_cry(poke_id=matched_pid, force=True),
+                    0.05,
+                )
+            else:
+                self.title_lbl.text = "SCAN FAILED"
+                self.desc_lbl.text = "Could not capture or match frame."
+
+        self._freeze_timer = Clock.schedule_once(_reveal, 0.9)
+
+    def step(self, delta):
+        if not self.ids_sorted:
+            return
+        self.exit_scan_mode()
+        if self.current_idx < 0:
+            self.current_idx = 0 if delta >= 0 else len(self.ids_sorted) - 1
+        else:
+            self.current_idx = (self.current_idx + delta) % len(self.ids_sorted)
+        self.show_pokemon(
+            self.ids_sorted[self.current_idx], animate=True, play_cry=True
+        )
+
+    def search_pokemon(self):
+        if not self.ids_sorted:
+            return
+        self.exit_scan_mode()
+        query = (self.search_input.text or "").strip().lower()
+        if not query:
+            return
+
+        if query.isdigit():
+            target_id = int(query)
+            if target_id in self.ids_sorted:
+                self.current_idx = self.ids_sorted.index(target_id)
+                self.show_pokemon(target_id, animate=True, play_cry=True)
+                return
+
+        for idx, pid in enumerate(self.ids_sorted):
+            entry = self.dex.get(str(pid), {})
+            name = str(entry.get("name", "")).lower()
+            if query == name or query in name:
+                self.current_idx = idx
+                self.show_pokemon(pid, animate=True, play_cry=True)
+                return
+
+        self.meta_lbl.text = f"No entry found for '{query}'."
+
+    def show_pokemon(self, poke_id, animate=True, play_cry=True):
+        self.current_pid = int(poke_id)
+        entry = self.dex.get(str(poke_id), {})
+        name = entry.get("name", f"Pokemon {poke_id}")
+        cat = entry.get("cat", "Pokémon")
+        types = entry.get("types", "Unknown")
+        h = entry.get("h", 0)
+        w = entry.get("w", 0)
+        desc = entry.get("desc", "Offline Pokédex entry.")
+
+        self.title_lbl.text = f"#{int(poke_id):04d}  {name.upper()}"
+        self.meta_lbl.text = f"{cat}  |  Type: {types}\nHeight: {h} m  |  Weight: {w} kg"
+
+        target_sprite = find_sprite(poke_id)
+        if animate:
+            self.desc_lbl.text = ""
+            self._run_static_transition(target_sprite, desc, poke_id, play_cry)
+        else:
+            self.desc_lbl.text = desc
+            self._set_sprite(target_sprite)
+            if play_cry:
+                Clock.schedule_once(
+                    lambda *_: self.play_current_cry(poke_id=poke_id, force=True), 0.05
+                )
+
+    def _set_sprite(self, sprite_path):
+        if sprite_path and os.path.exists(sprite_path):
+            self.sprite_img.source = sprite_path
+            self.sprite_img.color = (1, 1, 1, 1)
+            self.sprite_img.reload()
+        else:
+            self.sprite_img.source = ""
+            self.sprite_img.color = (0.3, 0.8, 0.4, 0.2)
+
+    def _run_static_transition(self, target_path, final_desc, poke_id, play_cry):
+        if self._glitch_event:
+            self._glitch_event.cancel()
+        self._glitch_ticks = 0
+
+        def _tick(_dt):
+            self._glitch_ticks += 1
+            if self._glitch_ticks < 7:
+                intensity = random.uniform(0.45, 0.95)
+                self.scanline_overlay.redraw(intensity=intensity, scan_y_norm=None)
+                self.sprite_img.pos_hint = {
+                    "center_x": 0.5 + random.uniform(-0.04, 0.04),
+                    "center_y": 0.5 + random.uniform(-0.025, 0.025),
+                }
+                self.sprite_img.color = (
+                    random.uniform(0.55, 1.0),
+                    random.uniform(0.65, 1.0),
+                    random.uniform(0.65, 1.0),
+                    random.uniform(0.45, 0.9),
+                )
+                if self._glitch_ticks in (2, 4) and self.ids_sorted:
+                    rand_sprite = find_sprite(random.choice(self.ids_sorted))
+                    if rand_sprite:
+                        self.sprite_img.source = rand_sprite
+            else:
+                self.scanline_overlay.redraw(intensity=0.0, scan_y_norm=None)
+                self.sprite_img.pos_hint = {"center_x": 0.5, "center_y": 0.5}
+                self.desc_lbl.text = final_desc
+                self._set_sprite(target_path)
+                if self._glitch_event:
+                    self._glitch_event.cancel()
+                    self._glitch_event = None
+                if play_cry:
+                    self.play_current_cry(poke_id=poke_id, force=True)
+
+        self._glitch_event = Clock.schedule_interval(_tick, 0.045)
+
+    def _release_audio(self):
+        if self._sound is not None:
+            try:
+                self._sound.stop()
+                self._sound.unload()
+            except Exception:
+                pass
+            self._sound = None
+
+        if self._android_player is not None:
+            try:
+                self._android_player.stop()
+                self._android_player.reset()
+                self._android_player.release()
+            except Exception:
+                pass
+            self._android_player = None
+
+    def _play_android_mediaplayer(self, cry_path):
+        try:
+            from jnius import autoclass
+
+            MediaPlayer = autoclass("android.media.MediaPlayer")
+            mp = MediaPlayer()
+            mp.setDataSource(cry_path)
+            mp.prepare()
+            mp.start()
+            self._android_player = mp
+            return True
+        except Exception:
+            return False
+
+    def play_current_cry(self, poke_id=None, force=False):
+        if poke_id is None:
+            poke_id = self.current_pid
+        if poke_id is None:
+            self.meta_lbl.text = "Select or scan a Pokémon first."
+            return
+
+        cry_path = find_cry(poke_id)
+        if not cry_path:
+            self.meta_lbl.text = f"#{int(poke_id):04d} — No cry file found."
+            return
+
+        self._release_audio()
+
+        if platform == "android" and self._play_android_mediaplayer(cry_path):
+            return
+
+        sound = SoundLoader.load(cry_path)
+        if sound:
+            self._sound = sound
+            sound.play()
+        else:
+            self.meta_lbl.text = f"#{int(poke_id):04d} — Audio unsupported."
+
+
+class AnimePokedexApp(App):
+    def build(self):
+        Window.clearcolor = (0.78, 0.07, 0.14, 1)
+        return AnimePokedexRoot()
+
+
+if __name__ == "__main__":
+    try:
+        AnimePokedexApp().run()
+    except Exception:
+        tb = traceback.format_exc()
+        for folder in (BASE_DIR, tempfile.gettempdir()):
+            try:
+                with open(os.path.join(folder, "crash_log.txt"), "w", encoding="utf-8") as f:
+                    f.write(tb)
+            except Exception:
+                pass
+        print(tb)
+        raise
